@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import type { ViewMode } from '../types';
 import {
   LayoutDashboard,
@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { isTaskOverdue } from '../utils/taskUtils';
 import { format } from 'date-fns';
+import { version } from '../../package.json';
 
 interface SidebarProps {
   onOpenNewTaskModal: () => void;
@@ -75,10 +76,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
                     backgroundColor: 'var(--accent-light)',
                     color: 'var(--accent-primary)',
                     border: '1px solid var(--accent-primary)',
-                    textTransform: 'uppercase',
                   }}
                 >
-                  BETA
+                  v{version}
                 </span>
               </div>
             </div>

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import { format, subDays, startOfWeek, addDays, parseISO, isSameDay } from 'date-fns';
 import { Calendar, EyeOff } from 'lucide-react';
 

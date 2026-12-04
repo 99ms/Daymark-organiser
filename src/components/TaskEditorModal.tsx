@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import type { Task, RecurrenceFrequency, ReminderType } from '../types';
 import { X, Calendar, Clock, Tag, Repeat, Bell, Flag, Folder, Trash2, Plus } from 'lucide-react';
 import { format } from 'date-fns';
@@ -39,7 +39,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
   const [description, setDescription] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('');
-  const [duration, setDuration] = useState<number>(30);
+  const [duration, setDuration] = useState<number | ''>(30);
   const [priorityId, setPriorityId] = useState('p-med');
   const [categoryId, setCategoryId] = useState('c-work');
   const [projectId, setProjectId] = useState('');
@@ -55,9 +55,9 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
     if (isOpen) {
       setTitle(task?.title || '');
       setDescription(task?.description || '');
-      setDueDate(task?.dueDate || defaultDate || selectedDate || format(new Date(), 'yyyy-MM-dd'));
+      setDueDate(task ? task.dueDate : (defaultDate || selectedDate || format(new Date(), 'yyyy-MM-dd')));
       setDueTime(task?.dueTime || '');
-      setDuration(task?.duration || 30);
+      setDuration(task ? (task.duration ?? '') : 30);
       setPriorityId(task?.priorityId || priorities[0]?.id || 'p-med');
       setCategoryId(task?.categoryId || categories[0]?.id || 'c-work');
       setProjectId(task?.projectId || '');
@@ -89,16 +89,18 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
         }
       });
 
-    const recurrence = hasRecurrence ? { frequency: recFreq } : undefined;
+    const recurrence = hasRecurrence
+      ? task?.recurrence?.frequency === recFreq ? task.recurrence : { frequency: recFreq }
+      : undefined;
 
-    if (currentTask) {
+    if (task) {
       await updateTask({
-        ...currentTask,
+        ...task,
         title: title.trim(),
         description,
         dueDate,
         dueTime: dueTime || undefined,
-        duration: Number(duration) || 30,
+        duration: duration === '' ? undefined : duration,
         priorityId,
         categoryId,
         projectId: projectId || undefined,
@@ -107,14 +109,14 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
         notes,
         reminder,
         recurrence,
-      });
+      }, task);
     } else {
       await addTask({
         title: title.trim(),
         description,
         dueDate,
         dueTime: dueTime || undefined,
-        duration: Number(duration) || 30,
+        duration: duration === '' ? undefined : duration,
         priorityId,
         categoryId,
         projectId: projectId || undefined,
@@ -185,7 +187,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem' }}>
+          <div className="task-editor-schedule">
             <div>
               <label htmlFor="task-edit-due-date" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                 <Calendar size={14} /> DUE DATE
@@ -219,10 +221,10 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
               <input
                 id="task-edit-duration"
                 type="number"
-                min={5}
-                step={5}
+                min={0}
+                step="any"
                 value={duration}
-                onChange={(e) => setDuration(Number(e.target.value))}
+                onChange={(e) => setDuration(e.target.value === '' ? '' : Number(e.target.value))}
                 style={{ width: '100%', marginTop: '0.25rem' }}
               />
             </div>

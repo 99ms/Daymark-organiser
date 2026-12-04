@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import { Plus, Zap } from 'lucide-react';
 
 interface QuickAddBarProps {

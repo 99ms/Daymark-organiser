@@ -1,10 +1,11 @@
+import { focusTimerEnd } from '../utils/focusWorkflow';
 import React, { useState, useEffect } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import { calculateTaskTrackedSeconds, formatDurationSeconds } from '../utils/timerUtils';
 import { Play, Pause, Square, Timer, AlertCircle } from 'lucide-react';
 
 export const GlobalTimerIndicator: React.FC = () => {
-  const { activeTimer, tasks, pauseTimer, resumeTimer, stopTimer, setCurrentView, setSelectedDate } = useOrganiser();
+  const { activeTimer, focusWorkflow, tasks, pauseTimer, resumeTimer, stopTimer, setCurrentView, setSelectedDate } = useOrganiser();
 
   const isRunning = !!activeTimer?.isRunning;
   const isPaused = activeTimer ? !activeTimer.isRunning : false;
@@ -29,7 +30,7 @@ export const GlobalTimerIndicator: React.FC = () => {
     return null;
   }
 
-  const totalTrackedSeconds = calculateTaskTrackedSeconds(activeTask, activeTimer, Date.now());
+  const totalTrackedSeconds = calculateTaskTrackedSeconds(activeTask, activeTimer, activeTimer ? focusTimerEnd(focusWorkflow, activeTimer, Date.now()) : Date.now());
   const estimatedSeconds = typeof activeTask.duration === 'number' && activeTask.duration > 0 ? activeTask.duration * 60 : 0;
   const hasEstimate = estimatedSeconds > 0;
   const isOvertime = hasEstimate && totalTrackedSeconds > estimatedSeconds;
@@ -37,16 +38,13 @@ export const GlobalTimerIndicator: React.FC = () => {
 
   const handleTogglePlayPause = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (isRunning) {
-      await pauseTimer();
-    } else {
-      await resumeTimer();
-    }
+    if (isRunning) await pauseTimer(activeTimer);
+    else await resumeTimer(activeTimer);
   };
 
   const handleStop = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    await stopTimer();
+    await stopTimer(activeTimer);
   };
 
   const handleNavigateToTask = () => {

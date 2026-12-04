@@ -1,5 +1,5 @@
 import React from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import type { Task } from '../types';
 import { Archive, Search } from 'lucide-react';
 import { TaskItem } from '../components/TaskItem';

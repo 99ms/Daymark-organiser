@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import { CalendarClock, Edit2, Plus, X, Check, Trash2, AlertCircle } from 'lucide-react';
 import { calculateDaysTo, parseLocalDate } from '../utils/taskUtils';
 import { format } from 'date-fns';

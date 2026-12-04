@@ -56,6 +56,7 @@ export interface Task {
   duration?: number; // Estimated duration in minutes
   actualTime?: number; // Total tracked time in minutes
   totalTrackedSeconds?: number; // Total tracked time in seconds
+  timerResetId?: string;
   timerSessions?: TimerSession[]; // List of completed tracking intervals
   priorityId: string;
   categoryId: string;
@@ -63,6 +64,7 @@ export interface Task {
   completed: boolean;
   completedAt?: string;
   recurrence?: RecurrenceRule;
+  recurrenceSourceId?: string;
   reminder?: ReminderType;
   subtasks: Subtask[];
   notes?: string;

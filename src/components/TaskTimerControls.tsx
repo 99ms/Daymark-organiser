@@ -1,5 +1,6 @@
+import { focusTimerEnd } from '../utils/focusWorkflow';
 import React, { useState, useEffect } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import { calculateTaskTrackedSeconds, formatDurationSeconds } from '../utils/timerUtils';
 import { Play, Pause, Square, RotateCcw, Clock, AlertCircle } from 'lucide-react';
 import type { Task } from '../types';
@@ -9,7 +10,7 @@ interface TaskTimerControlsProps {
 }
 
 export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) => {
-  const { activeTimer, startTimer, pauseTimer, resumeTimer, stopTimer, resetTimer } = useOrganiser();
+  const { activeTimer, focusWorkflow, startTimer, pauseTimer, resumeTimer, stopTimer, resetTimer } = useOrganiser();
 
   const isCurrentActive = activeTimer?.taskId === task.id;
   const isRunning = isCurrentActive && activeTimer.isRunning;
@@ -27,7 +28,7 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
   }, [isRunning]);
 
   // Always compute from authoritative timestamp + task.timerSessions
-  const totalTrackedSeconds = calculateTaskTrackedSeconds(task, activeTimer, Date.now());
+  const totalTrackedSeconds = calculateTaskTrackedSeconds(task, activeTimer, activeTimer ? focusTimerEnd(focusWorkflow, activeTimer, Date.now()) : Date.now());
   const estimatedSeconds = typeof task.duration === 'number' && task.duration > 0 ? task.duration * 60 : 0;
   const hasEstimate = estimatedSeconds > 0;
   const isOvertime = hasEstimate && totalTrackedSeconds > estimatedSeconds;
@@ -65,7 +66,7 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
   const handleStartOrResume = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (isPaused) {
-      await resumeTimer();
+      if (activeTimer) await resumeTimer(activeTimer);
     } else {
       await startTimer(task.id);
     }
@@ -73,12 +74,12 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
 
   const handlePause = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    await pauseTimer();
+    if (activeTimer) await pauseTimer(activeTimer);
   };
 
   const handleStop = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    await stopTimer();
+    if (activeTimer) await stopTimer(activeTimer);
   };
 
   const handleReset = async (e: React.MouseEvent) => {

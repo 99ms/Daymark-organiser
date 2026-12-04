@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { OrganiserProvider, useOrganiser } from './context/OrganiserContext';
+import { OrganiserProvider } from './context/OrganiserContext';
+import { useOrganiser } from './context/useOrganiser';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { GlobalTimerIndicator } from './components/GlobalTimerIndicator';

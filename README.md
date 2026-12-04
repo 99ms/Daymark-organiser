@@ -16,7 +16,7 @@ Daymark Organiser is designed around frictionless personal productivity:
 - **Planning Views**: Flexible time horizons across Day, Week, Month, and Upcoming schedules.
 - **Projects**: Group related tasks with visual completion metrics.
 - **Goals**: Set and manually track daily, weekly, and monthly targets.
-- **Notes**: Maintain standalone or project-linked markdown notes.
+- **Notes**: Write and edit notes in the workspace.
 - **Recurring Tasks**: Schedule repeating instances without completing future occurrences.
 - **Focus Mode**: Distraction-free execution space with an integrated Pomodoro timer.
 - **Customizable Overview**: Personalize your main dashboard with true drag-and-drop widgets.
@@ -33,8 +33,8 @@ Daymark Organiser is designed around frictionless personal productivity:
 - **Default Experience**: Clean 12-column desktop command center with completion progress, streak tracking, workload indicator, top priorities, and upcoming schedule.
 - **True Drag-and-Drop**: Reorder widgets freely across the grid with real-time IndexedDB layout persistence.
 - **Widget Customization**: Resize widgets (1/4, 1/2, 3/4, Full width), hide unused widgets, or restore default layouts anytime.
-- **Expanded Widget Library**: Choose from 9 optional widgets:
-  - *Quick Capture*, *Mini Calendar*, *Focus Session*, *Goal Progress*, *Task Breakdown*, *Productivity Trend*, *Recent Notes*, *Time Budget*, and *Inbox*.
+- **Expanded Widget Library**: Choose from optional widgets, including:
+  - *Quick Capture*, *Mini Calendar*, *Focus Session*, *Goal Progress*, *Task Breakdown*, *Productivity Trend*, *Recent Notes*, *Time Budget*, *Quick Tasks*, and *Days To*.
 
 ### 📅 Multi-Horizon Planning
 - **Day View**: Hour-by-hour time blocking and daily reflection space.
@@ -51,11 +51,12 @@ Daymark Organiser is designed around frictionless personal productivity:
 ### 🎯 Projects, Goals & Notes
 - **Projects**: Group related tasks with live completion progress.
 - **Goals**: Independent target tracking for daily habits, weekly output, and monthly milestones.
-- **Notes**: Standalone or project-linked markdown notes.
+- **Notes**: Create, edit, and delete notes in the workspace.
 
 ### ⏱️ Focus Mode & Pomodoro Timer
-- Integrated Pomodoro timer (`Timer` icon) with customizable work and break intervals.
-- Distraction-free full-screen workspace.
+- Open Focus Mode with the hourglass icon. Use the 25-minute work and five-minute break presets on their own or select an eligible task.
+- A selected task uses the shared task timer. Task cards show tracked time, estimates, and remaining time or overtime. Pause, resume, or stop from the task card or global timer bar. Reset from the task card and use Undo to restore its history.
+- Timer and Focus state persist in IndexedDB across navigation and reload. Open tabs share one active task timer. When the browser returns after an expired phase, work is recorded only through its deadline. Start each new phase manually.
 
 ### 🎨 Themes & Customization
 - **Built-in Presets**:
@@ -71,14 +72,14 @@ Daymark Organiser is designed around frictionless personal productivity:
 - **JSON Export & Import**: Export your complete workspace state (including custom themes and overview layout) for off-device protection.
 
 ### 📱 Responsive Design & Accessibility
-- **Fluid Layouts**: Full responsive support across desktop (1920px+), tablet (1024px, 768px), and mobile (430px, 390px, 360px) with off-canvas drawer navigation.
+- **Fluid Layouts**: Responsive desktop, tablet, and mobile layouts with off-canvas drawer navigation.
 - **Accessibility**: Explicit `aria-label` attributes on icon controls, accessible contrast warnings, keyboard navigation, and visible focus indicators.
 
 ---
 
 ## ⌨️ Keyboard Shortcuts
 
-- `N`: Quick add task
+- `N`: Open the new task editor
 - `T`: Jump to Today
 - `D`: Day view
 - `W`: Week view
@@ -108,9 +109,9 @@ Daymark Organiser is designed around frictionless personal productivity:
 src/
 ├── components/     # Presentation components (Header, Sidebar, TaskItem, TaskEditorModal)
 ├── context/        # OrganiserContext providing state management, snapshots & persistence
-├── services/       # IndexedDB interface (db.ts) & seed data definitions (sampleData.ts)
+├── services/       # IndexedDB, backup validation, snapshots, and sample data
 ├── types/          # TypeScript domain models (Task, Priority, Category, Project, Goal, Note, ThemeTokens)
-├── utils/          # Task scheduling, date math, theme tokens, and natural-language parsing utilities
+├── utils/          # Timer coordination, Focus workflow, scheduling, parsing, and themes
 ├── views/          # Primary page views (Overview, Day, Week, Month, Focus, Projects, Goals, Notes, Settings)
 ├── App.tsx         # Main layout wrapper & modal router
 ├── index.css       # Global design tokens, typography scale, and responsive grid rules
@@ -122,8 +123,8 @@ src/
 ## 🚀 Installation & Setup
 
 ### Prerequisites
-- Node.js (v18.0 or higher)
-- npm or yarn
+- Node.js 24 LTS, matching CI and the native TypeScript test runner
+- npm
 
 ### Installation Steps
 ```bash
@@ -132,22 +133,26 @@ git clone https://github.com/99ms/Daymark-organiser.git
 cd Daymark-organiser
 
 # 2. Install dependencies
-npm install
+npm ci
 
 # 3. Start local development server
 npm run dev
 ```
 
-The application will be available at `http://localhost:5173/`.
+Vite prints the local URL. Use the `/Daymark-organiser/` base path when opening the development server or production preview.
 
 ---
 
 ## 📦 Production Build
 
-To build the production bundle:
+Run the same build checks as the deployment workflow, followed by the local Git checks:
 
 ```bash
+npm test
+npm run lint
 npm run build
+git diff --check
+git status
 ```
 
 To preview the built production application locally:
@@ -163,16 +168,18 @@ npm run preview
 Daymark stores all user data **locally in your browser** via IndexedDB. No personal data, tasks, or notes are transmitted to any remote servers.
 
 - **No User Account Required**: Use Daymark immediately without creating an account or logging in.
-- **Local Safety Snapshots**: Snapshots are created automatically before dangerous actions (resets or imports) and can be restored with one click in Settings.
-- **Exporting Backups**: Open **Settings → Data Resilience** and click **Export Backup (JSON)** to save your workspace file off-device.
-- **Restoring Backups**: Click **Import Backup JSON** to restore your tasks, projects, goals, notes, custom themes, and overview layout.
-- **Data Protection Warning**: Clearing browser site data or clearing local storage will wipe locally stored data. Users should periodically export JSON backups for long-term protection.
+- **Local Safety Snapshots**: Daymark keeps five rolling snapshots. Import, reset, and snapshot restore save the outgoing workspace before replacement commits.
+- **Exporting Backups**: In Settings, find **Data Resilience & Local Safety** and choose **Export Backup (JSON)**. The export includes finalized task history and a copy of elapsed work at export time. Tracking continues after export.
+- **Restoring Backups**: **Import Backup JSON** replaces the workspace in one transaction. Empty collections stay empty, and the restored workspace starts with no active timer or Focus session.
+- **Data Protection Warning**: Clearing this site's IndexedDB data removes the workspace and local safety snapshots. Users should periodically export JSON backups for long-term protection.
 
 ---
 
 ## 🏷️ Beta Status
 
-Daymark Organiser is currently in **v0.2.0-beta.3**. Features and UI may continue to evolve as the project is tested and refined.
+This build is **v0.3.0-beta.1**, a beta prerelease. See the [changelog](CHANGELOG.md#030-beta1) for the changes since v0.2.0-beta.3.
+
+Actual tab foreground recovery after a missed notification is a manual verification item. Synthetic recovery passed in Chromium. Comprehensive screen-reader, custom-theme contrast, physical sleep, long-session, and cross-browser and OS testing are still open. Project and goal detail editing and a template application UI are deferred.
 
 ---
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import type { Task, OverviewWidgetConfig } from '../types';
 import { TaskItem } from '../components/TaskItem';
 import { DaysToWidget } from '../components/DaysToWidget';
@@ -39,7 +39,7 @@ import {
   FileText,
   Inbox,
   Clock,
-  Timer,
+  Hourglass,
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
@@ -109,8 +109,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
     notes,
     selectedDate,
     setSelectedDate,
-    activeFocusTaskId,
-    setActiveFocusTaskId,
+    focusWorkflow,
     setCurrentView,
     dismissOnboarding,
     quickAddTask,
@@ -952,7 +951,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
       }
 
       case 'focus-session': {
-        const focusTask = tasks.find((t) => t.id === activeFocusTaskId) || tasks.find((t) => !t.archived && !t.completed);
+        const focusTask = tasks.find((t) => t.id === focusWorkflow?.taskId && !t.archived && !t.completed);
 
         return (
           <div
@@ -971,7 +970,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <Timer size={20} style={{ color: '#f59e0b' }} />
+                  <Hourglass size={20} style={{ color: '#f59e0b' }} />
                   <span style={{ fontSize: 'var(--font-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>Focus Session</span>
                 </div>
                 <span style={{ fontSize: 'var(--font-xs)', fontWeight: 700, color: '#f59e0b', backgroundColor: '#f59e0b22', padding: '0.2rem 0.5rem', borderRadius: 'var(--radius-full)' }}>
@@ -990,20 +989,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
                 </div>
               ) : (
                 <div style={{ fontSize: 'var(--font-sm)', color: 'var(--text-muted)', fontStyle: 'italic', marginBottom: '1rem' }}>
-                  No task selected. Starting Focus Mode will pick your next open task.
+                  No task selected. You can use Focus Mode on its own or select a task.
                 </div>
               )}
             </div>
 
             <button
               onClick={() => {
-                if (focusTask) setActiveFocusTaskId(focusTask.id);
                 setCurrentView('focus');
               }}
               className="btn btn-primary"
               style={{ width: '100%', padding: '0.55rem', fontSize: 'var(--font-sm)', gap: '0.5rem', backgroundColor: '#f59e0b' }}
             >
-              <Play size={16} /> Start Focus Session
+              <Play size={16} /> Open Focus Mode
             </button>
           </div>
         );

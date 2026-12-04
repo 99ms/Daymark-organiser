@@ -1,149 +1,99 @@
-import React, { useState, useEffect } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
-import { Play, Pause, CheckCircle2, ArrowLeft } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, CheckCircle2, Pause, Play, RotateCcw, Square } from 'lucide-react';
+import { useOrganiser } from '../context/useOrganiser';
+import type { FocusCommand } from '../utils/focusWorkflow';
+import { FOCUS_DURATION, focusTimerEnd, remainingFocusMs } from '../utils/focusWorkflow';
+import { calculateTaskTrackedSeconds, formatDurationSeconds } from '../utils/timerUtils';
+
+const notices = {
+  'work-complete': 'Work phase complete. Start a break when you are ready.',
+  'break-complete': 'Break complete. Ready for the next work phase.',
+  interrupted: 'The task timer changed elsewhere. This focus session ended.',
+  'task-unavailable': 'The selected task is no longer available.',
+};
 
 export const FocusView: React.FC = () => {
-  const { tasks, activeFocusTaskId, setCurrentView, toggleCompleteTask } = useOrganiser();
+  const { tasks, focusWorkflow, activeTimer, updateFocus, setCurrentView, toggleCompleteTask } = useOrganiser();
+  const [now, setNow] = useState(Date.now);
+  const [busy, setBusy] = useState(false);
+  const eligible = tasks.filter((task) => !task.completed && !task.archived);
+  const selected = eligible.find((task) => task.id === focusWorkflow?.taskId);
+  const phase = focusWorkflow?.phase ?? 'work';
+  const status = focusWorkflow?.status ?? 'ready';
 
-  const focusTask = tasks.find((t) => t.id === activeFocusTaskId) || tasks.find((t) => !t.completed) || tasks[0];
-
-  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
-  const [isRunning, setIsRunning] = useState(false);
-  const [mode, setMode] = useState<'work' | 'break'>('work');
+  const trackingSelectedTask = !!selected && activeTimer?.taskId === selected.id && activeTimer.isRunning;
 
   useEffect(() => {
-    let interval: any = null;
-    if (isRunning && secondsLeft > 0) {
-      interval = setInterval(() => {
-        setSecondsLeft((prev) => prev - 1);
-      }, 1000);
-    } else if (secondsLeft === 0 && isRunning) {
-      setIsRunning(false);
-      if (mode === 'work') {
-        alert('Pomodoro work session complete! Take a 5-minute break.');
-        setMode('break');
-        setSecondsLeft(5 * 60);
-      } else {
-        alert('Break finished! Ready to focus again?');
-        setMode('work');
-        setSecondsLeft(25 * 60);
-      }
+    setNow(Date.now());
+    if (status !== 'running' && !trackingSelectedTask) return;
+    const refresh = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(refresh);
+  }, [status, focusWorkflow?.deadline, trackingSelectedTask]);
+
+  const remaining = focusWorkflow ? remainingFocusMs(focusWorkflow, now) : FOCUS_DURATION.work;
+  const elapsed = selected ? calculateTaskTrackedSeconds(selected, activeTimer, activeTimer
+    ? focusTimerEnd(focusWorkflow, activeTimer, now) : now) : 0;
+  const breakBlocked = phase === 'break' && !!selected && activeTimer?.taskId === selected.id && activeTimer.isRunning;
+
+  const act = async (command: FocusCommand) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await updateFocus(command);
+    } finally {
+      setBusy(false);
     }
-    return () => clearInterval(interval);
-  }, [isRunning, secondsLeft, mode]);
-
-  const toggleTimer = () => setIsRunning(!isRunning);
-
-  const resetTimer = (mins: number) => {
-    setIsRunning(false);
-    setSecondsLeft(mins * 60);
   };
 
-  const mins = Math.floor(secondsLeft / 60);
-  const secs = secondsLeft % 60;
-  const timeFormatted = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minHeight: 'calc(100vh - 120px)',
-        textAlign: 'center',
-        gap: '2rem',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', width: '100%', maxWidth: '600px', justifyContent: 'flex-start' }}>
-        <button onClick={() => setCurrentView('day')} className="btn btn-secondary">
-          <ArrowLeft size={16} /> Back to Planner
-        </button>
-      </div>
-
-      <div
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          border: '1px solid var(--border-color)',
-          borderRadius: 'var(--radius-lg)',
-          padding: '2.5rem 3rem',
-          maxWidth: '500px',
-          width: '100%',
-          boxShadow: 'var(--shadow-lg)',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          gap: '1.5rem',
-        }}
-      >
-        <span
-          style={{
-            fontSize: 'var(--font-sm)',
-            fontWeight: 700,
-            letterSpacing: '0.08em',
-            textTransform: 'uppercase',
-            color: mode === 'work' ? 'var(--accent-primary)' : '#10b981',
-            padding: '0.3rem 0.85rem',
-            borderRadius: 'var(--radius-full)',
-            background: mode === 'work' ? 'var(--accent-light)' : 'rgba(16, 185, 129, 0.15)',
-          }}
-        >
-          {mode === 'work' ? 'Focus Work Session' : 'Rest Break'}
-        </span>
-
-        <div style={{ fontSize: '5.5rem', fontWeight: 800, fontFamily: 'monospace', letterSpacing: '-0.03em' }}>
-          {timeFormatted}
+    <section className="focus-view" aria-label="Focus Mode">
+      <button onClick={() => setCurrentView('day')} className="btn btn-secondary">
+        <ArrowLeft size={16} aria-hidden="true" /> Back to Planner
+      </button>
+      <div className="focus-card">
+        <h1>{phase === 'work' ? 'Focus Work Session' : 'Rest Break'}</h1>
+        <div className="focus-countdown" role="timer" aria-live="off" aria-label="Time remaining">
+          {formatDurationSeconds(Math.ceil(remaining / 1000))}
         </div>
-
-        {focusTask && (
-          <div
-            style={{
-              width: '100%',
-              padding: '1.25rem',
-              borderRadius: 'var(--radius-md)',
-              backgroundColor: 'var(--bg-tertiary)',
-              border: '1px solid var(--border-color)',
-              textAlign: 'left',
-            }}
-          >
-            <div style={{ fontSize: 'var(--font-xs)', color: 'var(--text-muted)', fontWeight: 700 }}>CURRENT TASK</div>
-            <div style={{ fontWeight: 700, fontSize: 'var(--font-lg)', marginTop: '0.3rem' }}>{focusTask.title}</div>
-            {focusTask.description && (
-              <div style={{ fontSize: 'var(--font-base)', color: 'var(--text-secondary)', marginTop: '0.3rem' }}>
-                {focusTask.description}
-              </div>
-            )}
-          </div>
-        )}
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem' }}>
-          <button onClick={() => resetTimer(25)} className="btn btn-secondary" title="25m Pomodoro">
-            25m
-          </button>
-
-          <button
-            onClick={toggleTimer}
-            className="btn btn-primary"
-            style={{ width: '72px', height: '72px', borderRadius: '50%', padding: 0 }}
-          >
-            {isRunning ? <Pause size={32} /> : <Play size={32} style={{ marginLeft: '4px' }} />}
-          </button>
-
-          <button onClick={() => resetTimer(5)} className="btn btn-secondary" title="5m Short Break">
-            5m
-          </button>
+        <p role="status">
+          {focusWorkflow?.notice ? notices[focusWorkflow.notice]
+            : status === 'running' ? 'Running' : status === 'paused' ? 'Paused' : 'Ready'}
+        </p>
+        <label className="focus-task">
+          Focus task
+          <select value={selected?.id ?? ''} disabled={busy || status !== 'ready'}
+            onChange={(event) => void act({ type: 'select', taskId: event.target.value || null })}>
+            <option value="">No task (standalone)</option>
+            {eligible.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}
+          </select>
+        </label>
+        {selected?.description && <p>{selected.description}</p>}
+        {selected && <p>Tracked task time: {formatDurationSeconds(elapsed)}</p>}
+        {breakBlocked && <p>Pause or stop this task's timer before starting the break.</p>}
+        <div className="focus-actions">
+          <button type="button" className="btn btn-secondary" disabled={busy}
+            onClick={() => void act({ type: 'preset', phase: 'work' })}>25 min work</button>
+          <button type="button" className="btn btn-secondary" disabled={busy}
+            onClick={() => void act({ type: 'preset', phase: 'break' })}>5 min break</button>
         </div>
-
-        {focusTask && (
-          <button
-            onClick={() => toggleCompleteTask(focusTask.id)}
-            className="btn btn-secondary"
-            style={{ width: '100%', color: '#10b981' }}
-          >
-            <CheckCircle2 size={18} /> Mark Task Completed
+        <div className="focus-actions">
+          <button type="button" className="btn btn-primary" disabled={busy || (breakBlocked && status !== 'running')}
+            onClick={() => void act({ type: status === 'running' ? 'pause' : 'start' })}>
+            {status === 'running' ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
+            {status === 'running' ? 'Pause' : status === 'paused' ? 'Resume' : 'Start'}
+          </button>
+          <button type="button" className="btn btn-secondary" disabled={busy || status === 'ready'}
+            onClick={() => void act({ type: 'stop' })}><Square size={16} aria-hidden="true" /> Stop</button>
+          <button type="button" className="btn btn-secondary" disabled={busy}
+            onClick={() => void act({ type: 'reset' })}><RotateCcw size={16} aria-hidden="true" /> Reset countdown</button>
+        </div>
+        {selected && (
+          <button type="button" className="btn btn-secondary" disabled={busy}
+            onClick={() => void toggleCompleteTask(selected.id)}>
+            <CheckCircle2 size={16} aria-hidden="true" /> Mark Task Completed
           </button>
         )}
       </div>
-    </div>
+    </section>
   );
 };

@@ -1,0 +1,44 @@
+import type { ActiveTimerState } from '../types';
+import { timerSegmentId } from './timerUtils.ts';
+
+export type FocusPhase = 'work' | 'break';
+
+export interface FocusWorkflow {
+  revision: string;
+  taskId: string | null;
+  phase: FocusPhase;
+  status: 'ready' | 'running' | 'paused';
+  remainingMs: number;
+  deadline: number | null;
+  timer: ActiveTimerState | null;
+  notice?: 'work-complete' | 'break-complete' | 'interrupted' | 'task-unavailable';
+}
+
+export type FocusCommand =
+  | { type: 'select'; taskId: string | null }
+  | { type: 'preset'; phase: FocusPhase }
+  | { type: 'start' | 'pause' | 'stop' | 'reset' };
+
+export const FOCUS_DURATION = { work: 25 * 60_000, break: 5 * 60_000 };
+
+export function readyFocus(taskId: string | null = null, phase: FocusPhase = 'work', notice?: FocusWorkflow['notice']): FocusWorkflow {
+  return { revision: crypto.randomUUID(), taskId, phase, status: 'ready',
+    remainingMs: FOCUS_DURATION[phase], deadline: null, timer: null, notice };
+}
+
+export function matchesFocusTimer(current: ActiveTimerState | null, expected: ActiveTimerState | null): boolean {
+  return !!current && !!expected && current.taskId === expected.taskId && current.isRunning === expected.isRunning
+    && timerSegmentId(current) === timerSegmentId(expected);
+}
+
+export function remainingFocusMs(workflow: FocusWorkflow, now: number): number {
+  return workflow.deadline === null ? workflow.remainingMs : Math.max(0, workflow.deadline - now);
+}
+
+/** A validated logical boundary for this exact running segment. */
+export function focusTimerEnd(workflow: FocusWorkflow | null, timer: ActiveTimerState, now: number): number {
+  const deadline = workflow?.deadline;
+  return workflow?.phase === 'work' && matchesFocusTimer(timer, workflow.timer) &&
+    typeof deadline === 'number' && Number.isFinite(deadline)
+    ? Math.min(now, Math.max(Date.parse(timer.startTime), deadline)) : now;
+}

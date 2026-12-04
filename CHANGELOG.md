@@ -5,6 +5,43 @@ All notable changes to the Daymark Organiser project will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-beta.1]
+
+### Added
+
+- Per-task timers with start, pause, resume, stop, and reset with undo. Estimates stay separate from actual tracked time, and task cards show remaining time or overtime.
+- Persistent global timer controls with a shortcut to the active task. Completed and archived tasks retain read-only tracking history.
+
+### Improved
+
+- Focus Mode integrates 25-minute work and five-minute break presets with task timers. Choose an eligible task or use a standalone countdown. Focus state survives navigation and reload, breaks do not accrue task work, and the next phase starts manually.
+- The Focus card, task editor, and Settings recovery controls reflow on narrow screens.
+
+### Fixed
+
+- Task edits preserve unscheduled dates, short estimates, and newer tracking history. Legacy aggregate-only tracking totals display correctly.
+- Reopening a recurring task or undoing completion keeps edited or tracked successors. Cleanup removes only untouched occurrences with explicit lineage.
+
+### Accessibility
+
+- Backup import is keyboard-operable. Dialogs keep keyboard focus within the modal and restore it on close. Timer, delete, and notification controls have accessible names, and the Focus countdown does not announce each second.
+
+### Reliability and data integrity
+
+- Timer and Focus state persist in IndexedDB. Cross-tab controls reject stale actions, and delayed Focus reconciliation records work only through the stored deadline. The IndexedDB fallback keeps mutations serialized across tabs where Web Locks are unavailable.
+- Import, reset, and snapshot restore replace the workspace atomically. The five-snapshot recovery history captures outgoing elapsed timer work, and restored workspaces start without an active timer or Focus session.
+- Backup validation accepts legacy tasks-only files, keeps intentionally empty collections empty, and rejects duplicate IDs and invalid data before replacement.
+
+### Developer tooling and CI
+
+- GitHub Pages builds on Node.js 24 after tests and lint pass. The 60-test suite covers timer lifecycle, Focus deadlines, recurrence, backup normalization, and transaction rollback. Native QA also verified exact-file backup reimport and competing Focus deadlines with and without Web Locks.
+
+### Known limitations
+
+- Actual tab foreground recovery after a missed storage notification remains a manual check. Synthetic focus-event recovery passed in Chromium.
+- Screen-reader compatibility, custom-theme contrast, physical device sleep, long-session resource behavior, and cross-browser and OS coverage have not been comprehensively verified.
+- Project and goal detail editing and a template application UI remain deferred.
+
 ## [0.2.0-beta.3] - 2026-10-12
 
 ### Added

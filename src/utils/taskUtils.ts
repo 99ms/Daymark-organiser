@@ -1,4 +1,5 @@
-import type { Task, RecurrenceRule, Priority } from '../types';
+import type { TaskChange, TaskMutationPlan } from './timerCoordinator';
+import type { ActiveTimerState, Task, RecurrenceRule, Priority } from '../types';
 import { addDays, addWeeks, addMonths, format, isAfter, differenceInCalendarDays } from 'date-fns';
 
 export function parseLocalDate(dateStr: string): Date {
@@ -309,5 +310,43 @@ export function calculateDaysTo(targetDateStr: string, referenceDateStr?: string
     isToday: false,
     isTomorrow: false,
     isPast: true,
+  };
+}
+
+/** Keep occurrences the user has edited, tracked, or already acted on. */
+export function removeUntouchedOccurrence(task: Task, active: ActiveTimerState | null): null | undefined {
+  if (task.completed || task.archived || task.updatedAt !== task.createdAt || active?.taskId === task.id ||
+      task.timerSessions?.length || task.totalTrackedSeconds || task.actualTime) return undefined;
+  return null;
+}
+
+/** Plans recurrence changes from the same task snapshot used to commit them. */
+export function planTaskCompletion(records: Task[], id: string, completed: boolean, now: string): TaskMutationPlan {
+  const task = records.find((entry) => entry.id === id);
+  if (!task || task.completed === completed) return { changes: [] };
+  const nextDate = task.recurrence && getNextRecurrenceDate(task.dueDate, task.recurrence);
+  const successor = nextDate && records.find((entry) => entry.id !== id && !entry.archived && !entry.completed &&
+    entry.dueDate === nextDate && (entry.recurrenceSourceId === id ||
+      (!entry.recurrenceSourceId && entry.title === task.title && entry.projectId === task.projectId)));
+  const changes: TaskChange[] = [{ id, patch: () => ({ completed, completedAt: completed ? now : undefined, updatedAt: now }) }];
+  if (!completed) {
+    for (const occurrence of records.filter((entry) => entry.recurrenceSourceId === id)) {
+      changes.push({ id: occurrence.id, patch: removeUntouchedOccurrence });
+    }
+  }
+  if (!completed || !nextDate || successor) return { changes };
+  const generatedId = crypto.randomUUID();
+  return { changes, additions: [{
+    ...task, id: generatedId, recurrenceSourceId: id, dueDate: nextDate, completed: false, completedAt: undefined,
+    archived: false, timerResetId: undefined, totalTrackedSeconds: 0, actualTime: 0, timerSessions: [],
+    subtasks: (task.subtasks || []).map((subtask) => ({ ...subtask, id: crypto.randomUUID(), completed: false })),
+    createdAt: now, updatedAt: now,
+  }] };
+}
+
+export function planOnboardingCleanup(records: Task[]): TaskMutationPlan {
+  return {
+    changes: records.filter((task) => task.isOnboarding || task.categoryId === 'c-onboarding')
+      .map(({ id }) => ({ id, patch: () => null })),
   };
 }

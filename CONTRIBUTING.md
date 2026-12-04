@@ -4,6 +4,8 @@ Thank you for your interest in contributing to Daymark Organiser!
 
 ## Development Setup
 
+Use Node.js 24 LTS and npm to match the deployment workflow.
+
 1. Fork and clone the repository:
    ```bash
    git clone https://github.com/99ms/Daymark-organiser.git
@@ -11,7 +13,7 @@ Thank you for your interest in contributing to Daymark Organiser!
    ```
 2. Install dependencies:
    ```bash
-   npm install
+   npm ci
    ```
 3. Start the local development server:
    ```bash
@@ -23,7 +25,7 @@ Thank you for your interest in contributing to Daymark Organiser!
 - **Branching**: Create a focused branch for your change (e.g. `feature/my-feature` or `fix/my-fix`).
 - **Code Style**: Maintain existing TypeScript conventions, minimal dependencies, and clean code formatting.
 - **Design Philosophy**: Keep the UI minimal, fast, desktop-friendly, and scannable. Avoid adding clutter or excessive visual elements.
-- **Verification**: Run `npm run build` locally before opening a pull request to ensure zero TypeScript or build errors.
+- **Verification**: Run `npm test`, `npm run lint`, `npm run build`, and `git diff --check` before opening a pull request. Test the production preview under `/Daymark-organiser/`.
 
 ## Opening a Pull Request
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import type { Goal } from '../types';
 import { Target, Plus, CheckCircle, Trash2 } from 'lucide-react';
 
@@ -153,7 +153,7 @@ export const GoalsView: React.FC = () => {
                   >
                     {g.type}
                   </span>
-                  <button onClick={() => deleteGoal(g.id)} className="btn-icon" style={{ color: '#ef4444' }}>
+                  <button aria-label={`Delete goal ${g.title}`} onClick={() => deleteGoal(g.id)} className="btn-icon" style={{ color: '#ef4444' }}>
                     <Trash2 size={14} />
                   </button>
                 </div>

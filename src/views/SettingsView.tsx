@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import React, { useState, useEffect, useRef } from 'react';
+import { useOrganiser } from '../context/useOrganiser';
 import type { SafetySnapshot } from '../services/db';
 import type { CustomTheme, ThemeTokens } from '../types';
 import { applyThemeTokens, clearCustomThemeTokens, calculateContrastRatio } from '../utils/themeUtils';
@@ -53,6 +53,7 @@ export const SettingsView: React.FC = () => {
     deleteCategory,
     exportDataJSON,
     importDataJSON,
+    replacingWorkspace,
     resetOnboarding,
     resetAllData,
     createSnapshot,
@@ -67,6 +68,7 @@ export const SettingsView: React.FC = () => {
   const [newCatColor, setNewCatColor] = useState('#3b82f6');
 
   const [snapshots, setSnapshots] = useState<SafetySnapshot[]>([]);
+  const importInput = useRef<HTMLInputElement>(null);
   const [lastExportTime, setLastExportTime] = useState<string | null>(null);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [restoringSnapshotId, setRestoringSnapshotId] = useState<string | null>(null);
@@ -186,34 +188,36 @@ export const SettingsView: React.FC = () => {
   const textContrast = calculateContrastRatio(themeTokens.textPrimary, themeTokens.bgPrimary);
   const lowContrastWarning = textContrast < 3.0;
 
-  const handleExport = () => {
-    const jsonStr = exportDataJSON();
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const nowIso = new Date().toISOString();
-    a.download = `organiser_backup_${nowIso.split('T')[0]}.json`;
-    a.click();
-    setLastExportTime(nowIso);
+  const [backupError, setBackupError] = useState('');
+
+  const handleExport = async () => {
+    setBackupError('');
+    try {
+      const json = await exportDataJSON();
+      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+      const link = document.createElement('a');
+      const now = new Date().toISOString();
+      link.href = url;
+      link.download = `organiser_backup_${now.split('T')[0]}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+      setLastExportTime(now);
+    } catch {
+      setBackupError('Could not read the workspace for export.');
+    }
   };
 
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      const content = event.target?.result as string;
-      if (content) {
-        const success = await importDataJSON(content);
-        if (success) {
-          await loadSnapshots();
-        }
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
+  const handleImportFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || replacingWorkspace ||
+      !window.confirm('Replace this workspace with the selected backup? The current workspace will be saved in Safety Snapshots. An active timer will stop.')) return;
+    setBackupError('');
+    try {
+      if (await importDataJSON(await file.text())) await loadSnapshots();
+    } catch {
+      setBackupError('Could not read the backup file.');
+    }
   };
 
   const handleCreateManualSnapshot = async () => {
@@ -222,6 +226,7 @@ export const SettingsView: React.FC = () => {
   };
 
   const handleRestoreSnapshot = async (id: string) => {
+    if (replacingWorkspace || !window.confirm('Replace this workspace with this snapshot? The current workspace will be saved in Safety Snapshots. An active timer will stop.')) return;
     setRestoringSnapshotId(id);
     const success = await restoreSnapshot(id);
     setRestoringSnapshotId(null);
@@ -292,7 +297,7 @@ export const SettingsView: React.FC = () => {
           </button>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 13rem), 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
           <div>
             <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>ACTIVE THEME</label>
             <select
@@ -494,7 +499,7 @@ export const SettingsView: React.FC = () => {
             )}
 
             {/* COLOR TOKEN INPUTS GRID */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: '1rem' }}>
               <div>
                 <span style={{ fontSize: 'var(--font-xs)', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '0.5rem' }}>
                   BACKGROUND SURFACES
@@ -567,7 +572,7 @@ export const SettingsView: React.FC = () => {
         <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <Palette size={18} /> Appearance & Defaults
         </h3>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 13rem), 1fr))', gap: '1rem' }}>
           <div>
             <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>THEME MODE</label>
             <select
@@ -625,16 +630,16 @@ export const SettingsView: React.FC = () => {
                 type="text"
                 value={p.name}
                 onChange={(e) => updatePriority({ ...p, name: e.target.value })}
-                style={{ flex: 1 }}
+                style={{ flex: 1, minWidth: 0 }}
               />
-              <button onClick={() => deletePriority(p.id)} className="btn-icon" style={{ color: '#ef4444' }}>
+              <button aria-label={`Delete priority ${p.name}`} onClick={() => deletePriority(p.id)} className="btn-icon" style={{ color: '#ef4444' }}>
                 <Trash2 size={16} />
               </button>
             </div>
           ))}
         </div>
 
-        <form onSubmit={handleAddPriority} style={{ display: 'flex', gap: '0.75rem' }}>
+        <form onSubmit={handleAddPriority} className="settings-option-form">
           <input
             type="color"
             value={newPriorityColor}
@@ -646,7 +651,7 @@ export const SettingsView: React.FC = () => {
             placeholder="New priority name..."
             value={newPriorityName}
             onChange={(e) => setNewPriorityName(e.target.value)}
-            style={{ flex: 1 }}
+            style={{ flex: 1, minWidth: 0 }}
           />
           <button type="submit" className="btn btn-secondary">
             <Plus size={16} /> Add Priority
@@ -681,16 +686,16 @@ export const SettingsView: React.FC = () => {
                 type="text"
                 value={c.name}
                 onChange={(e) => updateCategory({ ...c, name: e.target.value })}
-                style={{ flex: 1 }}
+                style={{ flex: 1, minWidth: 0 }}
               />
-              <button onClick={() => deleteCategory(c.id)} className="btn-icon" style={{ color: '#ef4444' }}>
+              <button aria-label={`Delete category ${c.name}`} onClick={() => deleteCategory(c.id)} className="btn-icon" style={{ color: '#ef4444' }}>
                 <Trash2 size={16} />
               </button>
             </div>
           ))}
         </div>
 
-        <form onSubmit={handleAddCategory} style={{ display: 'flex', gap: '0.75rem' }}>
+        <form onSubmit={handleAddCategory} className="settings-option-form">
           <input
             type="color"
             value={newCatColor}
@@ -702,7 +707,7 @@ export const SettingsView: React.FC = () => {
             placeholder="New category name..."
             value={newCatName}
             onChange={(e) => setNewCatName(e.target.value)}
-            style={{ flex: 1 }}
+            style={{ flex: 1, minWidth: 0 }}
           />
           <button type="submit" className="btn btn-secondary">
             <Plus size={16} /> Add Category
@@ -725,10 +730,12 @@ export const SettingsView: React.FC = () => {
             <Download size={16} /> Export Backup (JSON)
           </button>
 
-          <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
-            <Upload size={16} /> Import Backup JSON
-            <input type="file" accept=".json" onChange={handleImportFile} style={{ display: 'none' }} />
-          </label>
+          <button type="button" className="btn btn-secondary" disabled={replacingWorkspace}
+            onClick={() => importInput.current?.click()}>
+            <Upload size={16} aria-hidden="true" /> Import Backup JSON
+          </button>
+          <input ref={importInput} type="file" accept=".json" disabled={replacingWorkspace}
+            onChange={handleImportFile} hidden />
 
           <button onClick={handleCreateManualSnapshot} className="btn btn-secondary">
             <Shield size={16} style={{ color: 'var(--accent-primary)' }} /> Create Safety Snapshot
@@ -747,10 +754,10 @@ export const SettingsView: React.FC = () => {
               <RefreshCw size={16} /> Reset All Data
             </button>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: '#ef444415', padding: '0.4rem 0.85rem', borderRadius: 'var(--radius-md)', border: '1px solid #ef444444' }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', backgroundColor: '#ef444415', padding: '0.4rem 0.85rem', borderRadius: 'var(--radius-md)', border: '1px solid #ef444444' }}>
               <AlertTriangle size={16} style={{ color: '#ef4444' }} />
-              <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#ef4444' }}>Create snapshot & clear workspace?</span>
-              <button onClick={handleConfirmReset} className="btn btn-primary" style={{ backgroundColor: '#ef4444', fontSize: '0.8rem', padding: '0.35rem 0.75rem', minHeight: '32px' }}>
+              <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#ef4444' }}>Save a safety snapshot and reset? An active timer will stop.</span>
+              <button onClick={handleConfirmReset} disabled={replacingWorkspace} className="btn btn-primary" style={{ backgroundColor: '#ef4444', fontSize: '0.8rem', padding: '0.35rem 0.75rem', minHeight: '32px' }}>
                 Yes, Reset
               </button>
               <button onClick={() => setShowResetConfirm(false)} className="btn btn-secondary" style={{ fontSize: '0.8rem', padding: '0.35rem 0.5rem', minHeight: '32px' }}>
@@ -759,6 +766,8 @@ export const SettingsView: React.FC = () => {
             </div>
           )}
         </div>
+
+        {backupError && <p role="alert">{backupError}</p>}
 
         {/* Export Info */}
         {lastExportTime && (
@@ -788,6 +797,8 @@ export const SettingsView: React.FC = () => {
                     ? 'Before JSON Import'
                     : snap.trigger === 'before_reset'
                     ? 'Before Database Reset'
+                    : snap.trigger === 'before_restore'
+                    ? 'Before Snapshot Restore'
                     : snap.trigger === 'migration'
                     ? 'Before Migration'
                     : 'Manual Safety Snapshot';
@@ -818,7 +829,7 @@ export const SettingsView: React.FC = () => {
 
                     <button
                       onClick={() => handleRestoreSnapshot(snap.id)}
-                      disabled={restoringSnapshotId === snap.id}
+                      disabled={replacingWorkspace}
                       className="btn btn-secondary"
                       style={{ fontSize: '0.75rem', padding: '0.3rem 0.65rem', minHeight: '28px' }}
                     >

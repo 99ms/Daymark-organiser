@@ -1,6 +1,8 @@
-import type { DBSchema, IDBPDatabase } from 'idb';
+import type { FocusWorkflow } from '../utils/focusWorkflow';
+import { focusTimerEnd } from '../utils/focusWorkflow.ts';
+import type { DBSchema, IDBPDatabase, IDBPTransaction } from 'idb';
 import { openDB } from 'idb';
-import type { Task, Priority, Category, Project, Goal, Note, TaskTemplate, UserSettings } from '../types';
+import type { ActiveTimerState, Task, Priority, Category, Project, Goal, Note, TaskTemplate, UserSettings } from '../types';
 import {
   DEFAULT_PRIORITIES,
   DEFAULT_CATEGORIES,
@@ -10,24 +12,33 @@ import {
   DEFAULT_TEMPLATES,
   DEFAULT_NOTES,
   SAMPLE_TASKS,
-} from './sampleData';
+} from './sampleData.ts';
+import { normalizeWorkspace } from './workspaceBackup.ts';
+import { ACTIVE_TIMER_STORAGE_KEY, applySessionToTask, createFinalizedSession, parseActiveTimerState } from '../utils/timerUtils.ts';
+
+export interface WorkspaceData {
+  tasks: Task[];
+  priorities: Priority[];
+  categories: Category[];
+  projects: Project[];
+  goals: Goal[];
+  notes: Note[];
+  templates: TaskTemplate[];
+  settings: UserSettings;
+}
 
 export interface SafetySnapshot {
-  id: string; // e.g. 'snap_1786699990'
+  id: string;
   timestamp: string;
-  trigger: 'manual' | 'before_import' | 'before_reset' | 'migration';
+  trigger: 'manual' | 'before_import' | 'before_reset' | 'before_restore' | 'migration';
   version: number;
-  data: {
-    tasks: Task[];
-    priorities: Priority[];
-    categories: Category[];
-    projects: Project[];
-    goals: Goal[];
-    notes: Note[];
-    templates: TaskTemplate[];
-    settings: UserSettings;
-  };
+  data: WorkspaceData;
 }
+
+type SettingRecord = (UserSettings & { id: 'user_settings' })
+  | { id: 'focus_workflow'; state: FocusWorkflow }
+  | { id: 'active_task_timer'; state: ActiveTimerState }
+  | { id: 'workspace_generation'; generation: string };
 
 interface OrganiserDB extends DBSchema {
   tasks: {
@@ -41,7 +52,7 @@ interface OrganiserDB extends DBSchema {
   goals: { key: string; value: Goal };
   notes: { key: string; value: Note };
   templates: { key: string; value: TaskTemplate };
-  settings: { key: string; value: UserSettings };
+  settings: { key: string; value: SettingRecord };
   safety_snapshots: { key: string; value: SafetySnapshot };
 }
 
@@ -95,226 +106,191 @@ export function getDB() {
   return dbPromise;
 }
 
-export async function initializeDatabaseWithSeedData(): Promise<{
-  tasks: Task[];
-  priorities: Priority[];
-  categories: Category[];
-  projects: Project[];
-  goals: Goal[];
-  notes: Note[];
-  templates: TaskTemplate[];
-  settings: UserSettings;
-}> {
-  const db = await getDB();
-  const existingSettings = await db.get('settings', 'user_settings');
+const collections = ['tasks', 'priorities', 'categories', 'projects', 'goals', 'notes', 'templates'] as const;
+const workspaceStores = [...collections, 'settings'] as const;
+const recoveryStores = [...workspaceStores, 'safety_snapshots'] as const;
 
-  if (!existingSettings) {
-    const tx = db.transaction(
-      ['tasks', 'priorities', 'categories', 'projects', 'goals', 'notes', 'templates', 'settings'],
-      'readwrite'
-    );
+type WorkspaceTransaction<Mode extends 'readonly' | 'readwrite' = 'readonly' | 'readwrite'> =
+  IDBPTransaction<OrganiserDB, typeof workspaceStores | typeof recoveryStores, Mode>;
+type RecoveryTransaction = IDBPTransaction<OrganiserDB, typeof recoveryStores, 'readwrite'>;
 
-    for (const p of DEFAULT_PRIORITIES) await tx.objectStore('priorities').put(p);
-    for (const c of DEFAULT_CATEGORIES) await tx.objectStore('categories').put(c);
-    for (const pr of DEFAULT_PROJECTS) await tx.objectStore('projects').put(pr);
-    for (const g of DEFAULT_GOALS) await tx.objectStore('goals').put(g);
-    for (const n of DEFAULT_NOTES) await tx.objectStore('notes').put(n);
-    for (const t of DEFAULT_TEMPLATES) await tx.objectStore('templates').put(t);
-    for (const task of SAMPLE_TASKS) await tx.objectStore('tasks').put(task);
+export const INITIAL_GENERATION = 'legacy';
 
-    const settingsWithKey = { ...DEFAULT_SETTINGS, id: 'user_settings' } as any;
-    await tx.objectStore('settings').put(settingsWithKey);
+export function assertWorkspaceGeneration(actual: string, expected: string) {
+  if (actual !== expected) throw new Error('The workspace changed in another tab. Retry from the current workspace.');
+}
 
-    await tx.done;
-  }
-
-  const tasks = await db.getAll('tasks');
-  const priorities = await db.getAll('priorities');
-  const categories = await db.getAll('categories');
-  const projects = await db.getAll('projects');
-  const goals = await db.getAll('goals');
-  const notes = await db.getAll('notes');
-  const templates = await db.getAll('templates');
-  const settingsObj = (await db.get('settings', 'user_settings')) || DEFAULT_SETTINGS;
-
+async function readWorkspace(tx: WorkspaceTransaction) {
+  const [tasks, priorities, categories, projects, goals, notes, templates, preferences, timer, revision, focus] = await Promise.all([
+    tx.objectStore('tasks').getAll(), tx.objectStore('priorities').getAll(), tx.objectStore('categories').getAll(),
+    tx.objectStore('projects').getAll(), tx.objectStore('goals').getAll(), tx.objectStore('notes').getAll(),
+    tx.objectStore('templates').getAll(), tx.objectStore('settings').get('user_settings'),
+    tx.objectStore('settings').get('active_task_timer'), tx.objectStore('settings').get('workspace_generation'), tx.objectStore('settings').get('focus_workflow'),
+  ]);
   return {
-    tasks,
-    priorities: priorities.length ? priorities : DEFAULT_PRIORITIES,
-    categories: categories.length ? categories : DEFAULT_CATEGORIES,
-    projects,
-    goals,
-    notes,
-    templates,
-    settings: settingsObj,
+    data: {
+      tasks, priorities, categories, projects, goals, notes, templates,
+      settings: preferences?.id === 'user_settings' ? preferences : DEFAULT_SETTINGS,
+    },
+    activeTimer: timer?.id === 'active_task_timer' ? parseActiveTimerState(JSON.stringify(timer.state)) : null,
+    focus: focus?.id === 'focus_workflow' ? focus.state : null,
+    capturedAt: Date.now(),
+    generation: revision?.id === 'workspace_generation' ? revision.generation : INITIAL_GENERATION,
   };
 }
 
-export async function saveTaskToDB(task: Task) {
-  const db = await getDB();
-  await db.put('tasks', task);
-}
-
-export async function deleteTaskFromDB(id: string) {
-  const db = await getDB();
-  await db.delete('tasks', id);
-}
-
-export async function savePriorityToDB(priority: Priority) {
-  const db = await getDB();
-  await db.put('priorities', priority);
-}
-
-export async function deletePriorityFromDB(id: string) {
-  const db = await getDB();
-  await db.delete('priorities', id);
-}
-
-export async function saveCategoryToDB(category: Category) {
-  const db = await getDB();
-  await db.put('categories', category);
-}
-
-export async function deleteCategoryFromDB(id: string) {
-  const db = await getDB();
-  await db.delete('categories', id);
-}
-
-export async function saveProjectToDB(project: Project) {
-  const db = await getDB();
-  await db.put('projects', project);
-}
-
-export async function deleteProjectFromDB(id: string) {
-  const db = await getDB();
-  await db.delete('projects', id);
-}
-
-export async function saveGoalToDB(goal: Goal) {
-  const db = await getDB();
-  await db.put('goals', goal);
-}
-
-export async function deleteGoalFromDB(id: string) {
-  const db = await getDB();
-  await db.delete('goals', id);
-}
-
-export async function saveNoteToDB(note: Note) {
-  const db = await getDB();
-  await db.put('notes', note);
-}
-
-export async function deleteNoteFromDB(id: string) {
-  const db = await getDB();
-  await db.delete('notes', id);
-}
-
-export async function saveTemplateToDB(template: TaskTemplate) {
-  const db = await getDB();
-  await db.put('templates', template);
-}
-
-export async function deleteTemplateFromDB(id: string) {
-  const db = await getDB();
-  await db.delete('templates', id);
-}
-
-export async function saveSettingsToDB(settings: UserSettings) {
-  const db = await getDB();
-  await db.put('settings', { ...settings, id: 'user_settings' } as any);
-}
-
-export async function clearAllDataFromDB() {
-  const db = await getDB();
-  await db.clear('tasks');
-  await db.clear('priorities');
-  await db.clear('categories');
-  await db.clear('projects');
-  await db.clear('goals');
-  await db.clear('notes');
-  await db.clear('templates');
-  await db.clear('settings');
-}
-
-export async function createSafetySnapshot(trigger: 'manual' | 'before_import' | 'before_reset' | 'migration'): Promise<SafetySnapshot> {
-  const db = await getDB();
-  const tasks = await db.getAll('tasks');
-  const priorities = await db.getAll('priorities');
-  const categories = await db.getAll('categories');
-  const projects = await db.getAll('projects');
-  const goals = await db.getAll('goals');
-  const notes = await db.getAll('notes');
-  const templates = await db.getAll('templates');
-  const settingsObj = (await db.get('settings', 'user_settings')) || DEFAULT_SETTINGS;
-
-  const rawData = {
-    tasks,
-    priorities,
-    categories,
-    projects,
-    goals,
-    notes,
-    templates,
-    settings: settingsObj,
-  };
-
-  // Ensure structured clone compatibility by serializing to clean JSON object
-  const cleanData = JSON.parse(JSON.stringify(rawData));
-
-  const snapshot: SafetySnapshot = {
-    id: `snap_${Date.now()}`,
-    timestamp: new Date().toISOString(),
-    trigger,
-    version: DB_VERSION,
-    data: cleanData,
-  };
-
-  await db.put('safety_snapshots', snapshot);
-
-  // Prune rolling snapshots to keep latest 5
-  const allSnapshots = await db.getAll('safety_snapshots');
-  if (allSnapshots.length > 5) {
-    allSnapshots.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
-    const toDelete = allSnapshots.slice(5);
-    for (const snap of toDelete) {
-      await db.delete('safety_snapshots', snap.id);
-    }
-  }
-
+export async function readWorkspaceSnapshot(database?: IDBPDatabase<OrganiserDB>) {
+  const db = database ?? await getDB();
+  const tx = db.transaction(workspaceStores);
+  const snapshot = await readWorkspace(tx);
+  await tx.done;
   return snapshot;
 }
 
-export async function getSafetySnapshots(): Promise<SafetySnapshot[]> {
-  const db = await getDB();
-  const snapshots = await db.getAll('safety_snapshots');
-  return snapshots.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+function seedData(): WorkspaceData {
+  return {
+    tasks: SAMPLE_TASKS, priorities: DEFAULT_PRIORITIES, categories: DEFAULT_CATEGORIES,
+    projects: DEFAULT_PROJECTS, goals: DEFAULT_GOALS, notes: DEFAULT_NOTES,
+    templates: DEFAULT_TEMPLATES, settings: DEFAULT_SETTINGS,
+  };
 }
 
-export async function restoreSafetySnapshot(snapshotId: string): Promise<SafetySnapshot['data']> {
-  const db = await getDB();
-  const snapshot = await db.get('safety_snapshots', snapshotId);
-  if (!snapshot) {
-    throw new Error(`Snapshot ${snapshotId} not found`);
+async function writeWorkspace(tx: WorkspaceTransaction<'readwrite'>, data: WorkspaceData) {
+  for (const name of collections) {
+    const store = tx.objectStore(name);
+    for (const item of data[name]) await store.put(item);
   }
+  await tx.objectStore('settings').put({ ...data.settings, id: 'user_settings' });
+}
 
-  await clearAllDataFromDB();
-
-  const tx = db.transaction(
-    ['tasks', 'priorities', 'categories', 'projects', 'goals', 'notes', 'templates', 'settings'],
-    'readwrite'
-  );
-
-  for (const t of snapshot.data.tasks || []) await tx.objectStore('tasks').put(t);
-  for (const p of snapshot.data.priorities || []) await tx.objectStore('priorities').put(p);
-  for (const c of snapshot.data.categories || []) await tx.objectStore('categories').put(c);
-  for (const pr of snapshot.data.projects || []) await tx.objectStore('projects').put(pr);
-  for (const g of snapshot.data.goals || []) await tx.objectStore('goals').put(g);
-  for (const n of snapshot.data.notes || []) await tx.objectStore('notes').put(n);
-  for (const tm of snapshot.data.templates || []) await tx.objectStore('templates').put(tm);
-  if (snapshot.data.settings) {
-    await tx.objectStore('settings').put({ ...snapshot.data.settings, id: 'user_settings' } as any);
+async function finishTransaction<T>(tx: { done: Promise<void>; abort(): void }, operation: () => Promise<T>) {
+  try {
+    const result = await operation();
+    await tx.done;
+    return result;
+  } catch (error) {
+    try { tx.abort(); } catch { /* Already aborted. */ }
+    await tx.done.catch(() => undefined);
+    throw error;
   }
+}
 
-  await tx.done;
-  return snapshot.data;
+export async function initializeDatabaseWithSeedData(database?: IDBPDatabase<OrganiserDB>) {
+  const db = database ?? await getDB();
+  const tx = db.transaction(workspaceStores, 'readwrite');
+  await finishTransaction(tx, async () => {
+    const store = tx.objectStore('settings');
+    if (await store.get('user_settings')) return;
+    const counts = await Promise.all(collections.map((name) => tx.objectStore(name).count()));
+    if (counts.some((count) => count > 0)) {
+      await store.put({ ...DEFAULT_SETTINGS, id: 'user_settings' });
+    } else {
+      await writeWorkspace(tx, seedData());
+    }
+  });
+  return readWorkspaceSnapshot(db);
+}
+
+type EditableStore = Exclude<(typeof workspaceStores)[number], 'tasks'>;
+
+/** Rejects queued writes captured by an older workspace, including settings and undo-related writes. */
+export async function writeWorkspaceRecord<S extends EditableStore>(
+  name: S, generation: string, operation: { put: OrganiserDB[S]['value'] } | { delete: string },
+  database?: IDBPDatabase<OrganiserDB>,
+) {
+  const db = database ?? await getDB();
+  const tx = db.transaction([name, 'settings'], 'readwrite');
+  return finishTransaction(tx, async () => {
+    const revision = await tx.objectStore('settings').get('workspace_generation');
+    assertWorkspaceGeneration(revision?.id === 'workspace_generation' ? revision.generation : INITIAL_GENERATION, generation);
+    const store = tx.objectStore(name);
+    if ('put' in operation) await store.put(operation.put);
+    else await store.delete(operation.delete);
+  });
+}
+
+/** Return a portable copy. Live work becomes a finished segment in the copy only. */
+function backupData(snapshot: Awaited<ReturnType<typeof readWorkspace>>, now: number): WorkspaceData {
+  const { activeTimer, data } = snapshot;
+  const session = activeTimer ? createFinalizedSession(activeTimer, focusTimerEnd(snapshot.focus, activeTimer, now)) : null;
+  return {
+    ...data,
+    tasks: data.tasks.map(({ timerResetId: _reset, ...task }) =>
+      session && task.id === activeTimer?.taskId && !task.timerSessions?.some(({ id }) => id === session.id)
+        ? applySessionToTask(task, session) : task),
+  };
+}
+
+export async function exportWorkspaceJSON(database?: IDBPDatabase<OrganiserDB>) {
+  const snapshot = await readWorkspaceSnapshot(database);
+  const now = snapshot.capturedAt;
+  return JSON.stringify({ ...backupData(snapshot, now), exportedAt: new Date(now).toISOString() }, null, 2);
+}
+
+async function storeSnapshot(
+  tx: RecoveryTransaction, data: WorkspaceData, trigger: SafetySnapshot['trigger'], now: number, preserveId?: string,
+) {
+  const store = tx.objectStore('safety_snapshots');
+  const snapshot: SafetySnapshot = {
+    id: crypto.randomUUID(), timestamp: new Date(now).toISOString(), trigger, version: DB_VERSION, data,
+  };
+  const existing = (await store.getAll()).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  const keep = new Set(existing.slice(0, 4).map(({ id }) => id));
+  if (preserveId && !keep.has(preserveId)) {
+    const oldestKept = existing[3];
+    if (oldestKept) keep.delete(oldestKept.id);
+    keep.add(preserveId);
+  }
+  await store.put(snapshot);
+  for (const entry of existing) {
+    if (!keep.has(entry.id)) await store.delete(entry.id);
+  }
+  return snapshot;
+}
+
+export async function createSafetySnapshot(trigger: SafetySnapshot['trigger'], database?: IDBPDatabase<OrganiserDB>) {
+  const db = database ?? await getDB();
+  const tx = db.transaction(recoveryStores, 'readwrite');
+  return finishTransaction(tx, async () => {
+    const snapshot = await readWorkspace(tx);
+    const now = snapshot.capturedAt;
+    return storeSnapshot(tx, backupData(snapshot, now), trigger, now);
+  });
+}
+
+export async function getSafetySnapshots(database?: IDBPDatabase<OrganiserDB>) {
+  const db = database ?? await getDB();
+  return (await db.getAll('safety_snapshots')).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+}
+
+type Replacement = { kind: 'import'; json: string } | { kind: 'reset' } | { kind: 'restore'; id: string };
+
+export async function replaceWorkspace(request: Replacement, expectedGeneration: string, database?: IDBPDatabase<OrganiserDB>) {
+  const incoming = request.kind === 'import' ? normalizeWorkspace(JSON.parse(request.json))
+    : request.kind === 'reset' ? seedData() : undefined;
+  const db = database ?? await getDB();
+  const tx = db.transaction(recoveryStores, 'readwrite');
+  await finishTransaction(tx, async () => {
+    const outgoing = await readWorkspace(tx);
+    assertWorkspaceGeneration(outgoing.generation, expectedGeneration);
+    let data = incoming;
+    if (request.kind === 'restore') {
+      const snapshot = await tx.objectStore('safety_snapshots').get(request.id);
+      if (!snapshot) throw new Error('The selected snapshot is no longer available.');
+      data = normalizeWorkspace(snapshot.data);
+    }
+    if (!data) throw new Error('Workspace data is unavailable.');
+    const now = Date.now();
+    const trigger = request.kind === 'import' ? 'before_import' : request.kind === 'reset' ? 'before_reset' : 'before_restore';
+    await storeSnapshot(tx, backupData(outgoing, now), trigger, now, request.kind === 'restore' ? request.id : undefined);
+    for (const name of collections) await tx.objectStore(name).clear();
+    await writeWorkspace(tx, data);
+    const settings = tx.objectStore('settings');
+    await settings.delete('active_task_timer');
+    await settings.delete('focus_workflow');
+    await settings.put({ id: 'workspace_generation', generation: crypto.randomUUID() });
+  });
+  try {
+    localStorage.setItem(ACTIVE_TIMER_STORAGE_KEY, crypto.randomUUID());
+  } catch { /* Other tabs can recover the committed workspace on focus. */ }
 }

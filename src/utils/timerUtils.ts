@@ -1,6 +1,10 @@
 import type { Task, ActiveTimerState, TimerSession } from '../types';
 
 export const ACTIVE_TIMER_STORAGE_KEY = 'daymark_active_task_timer';
+export function timerSegmentId(state: ActiveTimerState): string {
+  return state.sessionId ?? 'legacy:' + JSON.stringify([state.taskId, state.startTime, state.isRunning]);
+}
+
 
 /**
  * Parses raw JSON string into a validated ActiveTimerState, or null if invalid.
@@ -39,13 +43,11 @@ export function parseActiveTimerState(rawJson: string | null): ActiveTimerState 
  * Uses explicit reference time (nowMs) for deterministic, timestamp-based accounting.
  */
 export function calculateTaskTrackedSeconds(
-  task: Pick<Task, 'id' | 'timerSessions'>,
+  task: Pick<Task, 'id' | 'timerSessions' | 'totalTrackedSeconds' | 'actualTime'>,
   activeTimer: ActiveTimerState | null,
   nowMs: number = Date.now()
 ): number {
-  const completedSeconds = (task.timerSessions || []).reduce((acc, s) => {
-    return acc + (typeof s.durationSeconds === 'number' && s.durationSeconds > 0 ? s.durationSeconds : 0);
-  }, 0);
+  const completedSeconds = getFinalizedTrackedSeconds(task);
 
   if (activeTimer && activeTimer.taskId === task.id) {
     if (activeTimer.isRunning && activeTimer.startTime) {
@@ -83,13 +85,21 @@ export function createFinalizedSession(
   }
 
   const nowIso = new Date(nowMs).toISOString();
-  const sessionId = activeSegment.sessionId || ('ts-' + nowMs + '-' + Math.random().toString(36).substring(2, 6));
+  const sessionId = timerSegmentId(activeSegment);
   return {
     id: sessionId,
     startTime: activeSegment.startTime,
     endTime: nowIso,
     durationSeconds: elapsed,
   };
+}
+
+/** Preserve aggregate-only history from legacy backups while counting session history once. */
+export function getFinalizedTrackedSeconds(task: Pick<Task, 'timerSessions' | 'totalTrackedSeconds' | 'actualTime'>): number {
+  const represented = (task.timerSessions ?? []).reduce((sum, session) =>
+    sum + (Number.isFinite(session.durationSeconds) && session.durationSeconds > 0 ? session.durationSeconds : 0), 0);
+  const aggregate = task.totalTrackedSeconds ?? (task.actualTime ?? 0) * 60;
+  return Math.max(represented, Number.isFinite(aggregate) ? aggregate : 0);
 }
 
 /**
@@ -101,7 +111,7 @@ export function applySessionToTask(
 ): Task {
   const existingSessions = task.timerSessions || [];
   const updatedSessions = [...existingSessions, session];
-  const newTotalSeconds = (task.totalTrackedSeconds || 0) + session.durationSeconds;
+  const newTotalSeconds = getFinalizedTrackedSeconds(task) + session.durationSeconds;
   const newActualMinutes = secondsToMinutes(newTotalSeconds);
 
   return {
@@ -158,4 +168,15 @@ export function formatDurationSeconds(totalSeconds: number): string {
     return `${hours}:${pad(minutes)}:${pad(seconds)}`;
   }
   return `${minutes}:${pad(seconds)}`;
+}
+
+/** Apply only the newest requested snapshot, including when reads complete out of order. */
+export async function applyLatestSnapshot<T>(
+  requests: { version: number },
+  read: () => Promise<T>,
+  apply: (snapshot: T) => void,
+): Promise<void> {
+  const version = ++requests.version;
+  const snapshot = await read();
+  if (version === requests.version) apply(snapshot);
 }

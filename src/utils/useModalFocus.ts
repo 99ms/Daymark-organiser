@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useRef } from 'react';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -23,6 +23,7 @@ interface UseModalFocusOptions {
 export function useModalFocus({ isOpen, onClose, initialFocusRef }: UseModalFocusOptions) {
   const modalRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const closeModal = useEffectEvent(onClose);
 
   useEffect(() => {
     if (isOpen) {
@@ -50,7 +51,7 @@ export function useModalFocus({ isOpen, onClose, initialFocusRef }: UseModalFocu
         if (e.key === 'Escape') {
           e.preventDefault();
           e.stopPropagation();
-          onClose();
+          closeModal();
           return;
         }
 
@@ -94,7 +95,7 @@ export function useModalFocus({ isOpen, onClose, initialFocusRef }: UseModalFocu
         }
       };
     }
-  }, [isOpen, onClose, initialFocusRef]);
+  }, [isOpen, initialFocusRef]);
 
   return modalRef;
 }

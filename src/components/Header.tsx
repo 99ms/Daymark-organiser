@@ -1,7 +1,7 @@
 import React from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import type { UserSettings } from '../types';
-import { Search, Sun, Moon, Timer, HelpCircle, Zap, Menu } from 'lucide-react';
+import { Search, Sun, Moon, Hourglass, HelpCircle, Zap, Menu } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 
 interface HeaderProps {
@@ -82,7 +82,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenShortcutsModal }) => {
           title="Focus Mode / Pomodoro Timer"
           aria-label="Focus Mode / Pomodoro Timer"
         >
-          <Timer size={20} />
+          <Hourglass size={20} />
         </button>
 
         <button onClick={toggleTheme} className="btn-icon" title={`Theme: ${settings.theme.toUpperCase()} (Click to switch)`} aria-label={`Theme: ${settings.theme.toUpperCase()}`}>

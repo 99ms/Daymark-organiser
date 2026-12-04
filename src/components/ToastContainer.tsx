@@ -1,5 +1,5 @@
 import React from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import { X, Info, CheckCircle2, AlertCircle } from 'lucide-react';
 
 export const ToastContainer: React.FC = () => {
@@ -16,7 +16,7 @@ export const ToastContainer: React.FC = () => {
           {toast.type === 'warning' && <AlertCircle size={18} style={{ color: '#f59e0b' }} />}
           {(!toast.type || toast.type === 'info') && <Info size={18} style={{ color: '#3b82f6' }} />}
 
-          <span style={{ flex: 1 }}>{toast.message}</span>
+          <span id={`toast-message-${toast.id}`} style={{ flex: 1 }}>{toast.message}</span>
 
           {toast.undoAction && (
             <button
@@ -24,13 +24,15 @@ export const ToastContainer: React.FC = () => {
                 toast.undoAction!();
                 removeToast(toast.id);
               }}
+              type="button"
+              aria-describedby={`toast-message-${toast.id}`}
               className="undo-btn"
             >
               Undo
             </button>
           )}
 
-          <button onClick={() => removeToast(toast.id)} className="btn-icon" style={{ width: 24, height: 24 }}>
+          <button type="button" aria-label="Dismiss notification" onClick={() => removeToast(toast.id)} className="btn-icon" style={{ width: 24, height: 24 }}>
             <X size={14} />
           </button>
         </div>

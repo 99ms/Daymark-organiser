@@ -8,6 +8,7 @@ import {
   parseActiveTimerState,
   createFinalizedSession,
   applySessionToTask,
+  applyLatestSnapshot,
 } from './timerUtils.ts';
 import type { Task, ActiveTimerState } from '../types/index.ts';
 
@@ -263,4 +264,34 @@ describe('Timer Engine: Core Math & Session Logic', () => {
     assert.equal(session.id, 'custom-session-id-123');
     assert.equal(session.durationSeconds, 150);
   });
+});
+
+test('legacy finalization uses the same ID across attempts', () => {
+  const active = { taskId: 'task-1', startTime: '2026-10-28T10:00:00Z', isRunning: true };
+  const start = Date.parse(active.startTime);
+  const first = createFinalizedSession(active, start + 2000);
+  const retry = createFinalizedSession(active, start + 3000);
+  assert.ok(first);
+  assert.equal(first.id, retry?.id);
+  assert.notEqual(first.id, createFinalizedSession({ ...active, taskId: 'task-2' }, start + 2000)?.id);
+});
+
+test('a superseded snapshot cannot replace a newer result', async () => {
+  const requests = { version: 0 };
+  const applied: string[] = [];
+  const oldRead = Promise.withResolvers<string>();
+  const old = applyLatestSnapshot(requests, () => oldRead.promise, (value) => applied.push(value));
+  await applyLatestSnapshot(requests, async () => 'new', (value) => applied.push(value));
+  oldRead.resolve('old');
+  await old;
+  assert.deepEqual(applied, ['new']);
+});
+
+test('tracked display preserves aggregate-only legacy history without double-counting sessions', () => {
+  const start = '2026-11-01T12:00:00Z';
+  const active = { taskId: 'task', startTime: start, isRunning: true };
+  const now = Date.parse(start) + 5000;
+  assert.equal(calculateTaskTrackedSeconds({ id: 'task', actualTime: 2 }, active, now), 125);
+  assert.equal(calculateTaskTrackedSeconds({ id: 'task', totalTrackedSeconds: 90,
+    timerSessions: [{ id: 'history', startTime: start, durationSeconds: 90 }] }, active, now), 95);
 });

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import { Plus, Trash2 } from 'lucide-react';
 
 export const NotesView: React.FC = () => {
@@ -95,7 +95,7 @@ export const NotesView: React.FC = () => {
                   width: '80%',
                 }}
               />
-              <button onClick={() => deleteNote(activeNote.id)} className="btn-icon" style={{ color: '#ef4444' }}>
+              <button aria-label={`Delete note ${activeNote.title}`} onClick={() => deleteNote(activeNote.id)} className="btn-icon" style={{ color: '#ef4444' }}>
                 <Trash2 size={18} />
               </button>
             </div>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useOrganiser } from '../context/OrganiserContext';
+import { useOrganiser } from '../context/useOrganiser';
 import { ProductivityHeatmap } from '../components/ProductivityHeatmap';
 import { BarChart3, Eye } from 'lucide-react';
 

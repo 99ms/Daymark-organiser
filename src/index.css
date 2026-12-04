@@ -757,3 +757,87 @@ input:focus, textarea:focus, select:focus {
 }
 
 
+
+.focus-view {
+  display: grid;
+  justify-items: center;
+  gap: 1rem;
+  max-width: 36rem;
+  margin-inline: auto;
+}
+
+.focus-view > button {
+  justify-self: start;
+}
+
+.focus-card {
+  display: grid;
+  justify-items: center;
+  gap: 0.85rem;
+  width: 100%;
+  padding: clamp(1rem, 4vw, 2.5rem);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  text-align: center;
+}
+
+.focus-card h1,
+.focus-card p {
+  margin: 0;
+}
+
+.focus-countdown {
+  font-size: clamp(2.75rem, 12vw, 5.5rem);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+.focus-task {
+  display: grid;
+  gap: 0.35rem;
+  text-align: start;
+  width: min(100%, 28rem);
+  min-width: 0;
+}
+
+.focus-task select {
+  width: 100%;
+}
+
+.focus-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.focus-card :focus-visible,
+.focus-view > button:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 3px;
+}
+
+.task-editor-schedule {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.task-editor-schedule input {
+  min-width: 0;
+}
+
+.settings-option-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+@media (max-width: 430px) {
+  .task-editor-schedule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
