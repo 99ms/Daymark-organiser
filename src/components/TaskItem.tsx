@@ -62,6 +62,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({ task, onEdit, showDate = fal
             e.stopPropagation();
             toggleCompleteTask(task.id);
           }}
+          disabled={task.recurrenceSkipped}
           className={`task-checkbox ${task.completed ? 'checked' : ''}`}
           title={task.completed ? 'Mark uncompleted' : 'Mark complete'}
           aria-label={task.completed ? `Mark "${task.title}" as uncompleted` : `Mark "${task.title}" as complete`}
@@ -98,6 +99,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({ task, onEdit, showDate = fal
               </span>
             )}
 
+            {task.recurrenceSkipped && <span>Skipped occurrence</span>}
             {priority && (
               <span
                 style={{
@@ -131,7 +133,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({ task, onEdit, showDate = fal
             <Star size={18} fill={task.isTopPriority ? '#f59e0b' : 'none'} />
           </button>
 
-          {overdue && (
+          {overdue && !task.archived && !task.recurrence?.missed && !task.recurrenceSeriesId && (
             <button
               onClick={() => rescheduleTask(task.id, format(new Date(), 'yyyy-MM-dd'))}
               className="btn btn-secondary"

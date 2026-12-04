@@ -11,7 +11,7 @@ interface DayViewProps {
 }
 
 export const DayView: React.FC<DayViewProps> = ({ onEditTask }) => {
-  const { selectedDate, setSelectedDate, tasks, searchQuery, selectedCategoryId } = useOrganiser();
+  const { selectedDate, setSelectedDate, tasks, searchQuery, selectedCategoryId, setSelectedCategoryId, categories } = useOrganiser();
 
   const currentObj = parseISO(selectedDate);
   const formattedDayStr = format(currentObj, 'EEEE, MMMM d, yyyy');
@@ -19,7 +19,7 @@ export const DayView: React.FC<DayViewProps> = ({ onEditTask }) => {
   const dayTasks = tasks.filter((t) => {
     if (t.archived) return false;
     if (t.dueDate !== selectedDate) return false;
-    if (selectedCategoryId && t.categoryId !== selectedCategoryId) return false;
+    if (selectedCategoryId !== null && (t.categoryId || '') !== selectedCategoryId) return false;
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       if (!t.title.toLowerCase().includes(q) && !t.tags.some((tag) => tag.toLowerCase().includes(q))) {
@@ -65,7 +65,15 @@ export const DayView: React.FC<DayViewProps> = ({ onEditTask }) => {
         </div>
       </div>
 
-      <QuickAddBar />
+      <label>Category
+        <select value={selectedCategoryId ?? '__all__'} onChange={(event) =>
+          setSelectedCategoryId(event.target.value === '__all__' ? null : event.target.value)}>
+          <option value="__all__">All categories</option>
+          <option value="">No category</option>
+          {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+        </select>
+      </label>
+      <QuickAddBar defaultDueDate={selectedDate} />
 
       {/* Top Priorities Section */}
       {topPriorities.length > 0 && (

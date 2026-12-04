@@ -7,7 +7,7 @@ export function parseLocalDate(dateStr: string): Date {
   return new Date(y, m - 1, d);
 }
 
-export function getNextRecurrenceDate(currentDateStr: string, rule: RecurrenceRule): string | null {
+function getNextRecurrenceDateCandidate(currentDateStr: string, rule: RecurrenceRule): string | null {
   if (!currentDateStr) return null;
   const current = parseLocalDate(currentDateStr);
   let nextDate: Date;
@@ -53,12 +53,61 @@ export function getNextRecurrenceDate(currentDateStr: string, rule: RecurrenceRu
       nextDate = addDays(current, 1);
   }
 
+  if (!Number.isFinite(nextDate.getTime())) return null;
   const nextDateStr = format(nextDate, 'yyyy-MM-dd');
   if (rule.endDate && isAfter(nextDate, parseLocalDate(rule.endDate))) {
     return null;
   }
 
   return nextDateStr;
+}
+
+export function getNextRecurrenceDate(current: string, rule: RecurrenceRule): string | null {
+  if (!isCalendarDate(current)) return null;
+  const exceptions = new Set(rule.exceptions);
+  let next = getNextRecurrenceDateCandidate(current, rule);
+  while (next && next > current && exceptions.has(next)) {
+    current = next;
+    next = getNextRecurrenceDateCandidate(current, rule);
+  }
+  return next && next > current ? next : null;
+}
+
+export function isCalendarDate(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && format(parseLocalDate(value), 'yyyy-MM-dd') === value;
+}
+
+export function taskScheduleFields(
+  scheduled: boolean, dueDate: string, dueTime: string, duration: number | '',
+): Pick<Task, 'dueDate' | 'dueTime' | 'duration'> {
+  return {
+    dueDate: scheduled ? dueDate : '',
+    dueTime: scheduled ? dueTime || undefined : undefined,
+    duration: duration === '' ? undefined : duration,
+  };
+}
+
+export function orderPriorities(priorities: Priority[]): Priority[] {
+  return [...priorities].sort((a, b) => a.level - b.level || a.id.localeCompare(b.id));
+}
+
+export function priorityLevel(task: Pick<Task, 'priorityId'>, priorities: Priority[]): number {
+  return priorities.find(({ id }) => id === task.priorityId)?.level ?? 2;
+}
+
+const DEFAULT_OVERVIEW_PRIORITIES: Record<string, number[]> = {
+  'top-priorities': [4, 3],
+  'upcoming-schedule': [4, 3],
+  'overdue-tasks': [4, 3, 2, 1],
+};
+
+export function overviewPriorityLevels(widget: string, saved?: Partial<Record<string, number[]>>): number[] {
+  return saved?.[widget] ?? DEFAULT_OVERVIEW_PRIORITIES[widget] ?? [];
+}
+
+export function filterOverviewPriorities(tasks: Task[], widget: string, priorities: Priority[], saved?: Partial<Record<string, number[]>>): Task[] {
+  const levels = overviewPriorityLevels(widget, saved);
+  return tasks.filter((task) => levels.includes(Math.min(4, Math.max(1, priorityLevel(task, priorities)))));
 }
 
 export interface ParsedQuickAdd {
@@ -313,10 +362,18 @@ export function calculateDaysTo(targetDateStr: string, referenceDateStr?: string
   };
 }
 
+export function hasConflictingTaskEdit(original: Task, current: Task, fields: Partial<Task>): boolean {
+  return (Object.keys(fields) as (keyof Task)[]).some((key) => {
+    const persisted = JSON.stringify(current[key]);
+    return persisted !== JSON.stringify(original[key]) && persisted !== JSON.stringify(fields[key]);
+  });
+}
+
 /** Keep occurrences the user has edited, tracked, or already acted on. */
 export function removeUntouchedOccurrence(task: Task, active: ActiveTimerState | null): null | undefined {
   if (task.completed || task.archived || task.updatedAt !== task.createdAt || active?.taskId === task.id ||
-      task.timerSessions?.length || task.totalTrackedSeconds || task.actualTime) return undefined;
+      task.timerSessions?.length || task.totalTrackedSeconds || task.actualTime ||
+      task.subtasks?.some(({ completed }) => completed) || task.occurrenceOverrides?.length) return undefined;
   return null;
 }
 
@@ -324,6 +381,9 @@ export function removeUntouchedOccurrence(task: Task, active: ActiveTimerState |
 export function planTaskCompletion(records: Task[], id: string, completed: boolean, now: string): TaskMutationPlan {
   const task = records.find((entry) => entry.id === id);
   if (!task || task.completed === completed) return { changes: [] };
+  if (task.recurrence?.missed) {
+    return { changes: [{ id, patch: () => ({ completed, completedAt: completed ? now : undefined, updatedAt: now }) }] };
+  }
   const nextDate = task.recurrence && getNextRecurrenceDate(task.dueDate, task.recurrence);
   const successor = nextDate && records.find((entry) => entry.id !== id && !entry.archived && !entry.completed &&
     entry.dueDate === nextDate && (entry.recurrenceSourceId === id ||
@@ -335,18 +395,79 @@ export function planTaskCompletion(records: Task[], id: string, completed: boole
     }
   }
   if (!completed || !nextDate || successor) return { changes };
-  const generatedId = crypto.randomUUID();
-  return { changes, additions: [{
-    ...task, id: generatedId, recurrenceSourceId: id, dueDate: nextDate, completed: false, completedAt: undefined,
-    archived: false, timerResetId: undefined, totalTrackedSeconds: 0, actualTime: 0, timerSessions: [],
+  return { changes, additions: [newOccurrence(task, nextDate, now)] };
+}
+
+function newOccurrence(task: Task, dueDate: string, now: string): Task {
+  return {
+    ...task, id: crypto.randomUUID(), recurrenceSourceId: task.id, dueDate, completed: false, completedAt: undefined,
+    archived: false, recurrenceSkipped: undefined, recurrenceCursor: undefined,
+    timerResetId: undefined, totalTrackedSeconds: 0, actualTime: 0, timerSessions: [],
     subtasks: (task.subtasks || []).map((subtask) => ({ ...subtask, id: crypto.randomUUID(), completed: false })),
     createdAt: now, updatedAt: now,
-  }] };
+  };
+}
+
+/** Plan a bounded batch against the coordinator's authoritative task snapshot. */
+export function planRecurringOccurrences(records: Task[], today: string, now: string): TaskMutationPlan & { more: boolean } {
+  const groups = new Map<string, Task[]>();
+  const children = new Map<string, Task[]>();
+  for (const task of records) {
+    if (!isCalendarDate(task.dueDate)) continue;
+    if (task.recurrenceSeriesId) {
+      const members = groups.get(task.recurrenceSeriesId) ?? [];
+      members.push(task);
+      groups.set(task.recurrenceSeriesId, members);
+    } else if (task.recurrenceSourceId) {
+      const successors = children.get(task.recurrenceSourceId) ?? [];
+      successors.push(task);
+      children.set(task.recurrenceSourceId, successors);
+    }
+  }
+  const changes: TaskChange[] = [];
+  const additions: Task[] = [];
+  let more = false;
+  for (const [seriesId, group] of groups) {
+    const policy = group.reduce((a, b) => b.dueDate > a.dueDate ? b : a).recurrence?.missed;
+    if (!policy) continue;
+    // Previously generated legacy successors already occupy their occurrence dates.
+    for (const member of group) {
+      for (const successor of children.get(member.id) ?? []) group.push(successor);
+    }
+    const latest = group.reduce((a, b) => b.dueDate > a.dueDate ? b : a);
+    if (!latest.recurrence || latest.dueDate >= today) continue;
+    const rule = { ...latest.recurrence, missed: latest.recurrence.missed ?? policy };
+    const source = { ...latest, recurrenceSeriesId: seriesId, recurrence: rule };
+    let cursor = latest.recurrenceCursor || latest.dueDate;
+    let next = getNextRecurrenceDate(cursor, rule);
+    let steps = 0;
+    while (next && next < today && steps < 128) {
+      if (rule.missed === 'keep') additions.push(newOccurrence(source, next, now));
+      cursor = next;
+      next = getNextRecurrenceDate(cursor, rule);
+      steps += 1;
+    }
+    if (next && next < today) {
+      more = true;
+      if (rule.missed === 'skip') changes.push({ id: latest.id, patch: () => ({ recurrenceCursor: cursor }) });
+    } else if (next) {
+      additions.push(newOccurrence(source, next, now));
+    }
+    if (rule.missed === 'skip') {
+      for (const task of group) {
+        if (task.dueDate < today && removeUntouchedOccurrence(task, null) === null) {
+          changes.push({ id: task.id, patch: (current, active) => removeUntouchedOccurrence(current, active) === null
+            ? { archived: true, recurrenceSkipped: true } : undefined });
+        }
+      }
+    }
+  }
+  return { changes, additions, more };
 }
 
 export function planOnboardingCleanup(records: Task[]): TaskMutationPlan {
   return {
-    changes: records.filter((task) => task.isOnboarding || task.categoryId === 'c-onboarding')
+    changes: records.filter((task) => task.isOnboarding)
       .map(({ id }) => ({ id, patch: () => null })),
   };
 }

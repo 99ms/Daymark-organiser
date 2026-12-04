@@ -66,9 +66,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
             <div className="sidebar-logo">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                 <span>Daymark</span>
-                <span
+                <span className="sidebar-beta" aria-label={`Beta, Daymark v${version}`} tabIndex={0}
                   style={{
                     fontSize: '0.68rem',
+                    whiteSpace: 'nowrap',
                     fontWeight: 800,
                     letterSpacing: '0.05em',
                     padding: '0.15rem 0.45rem',
@@ -78,7 +79,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
                     border: '1px solid var(--accent-primary)',
                   }}
                 >
-                  v{version}
+                  BETA
+                  <span className="sidebar-beta-version" aria-hidden="true">v{version}</span>
                 </span>
               </div>
             </div>

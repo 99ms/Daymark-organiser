@@ -1,3 +1,5 @@
+import { migrateSeries, slotId } from '../utils/recurringSeries.ts';
+import { isCalendarDate } from '../utils/taskUtils.ts';
 import type { Task, TimerSession } from '../types';
 import { DEFAULT_SETTINGS } from './sampleData.ts';
 import type { WorkspaceData } from './db';
@@ -83,6 +85,7 @@ function normalizeTask(item: RecordData, now: string): Task {
   if (task.recurrence !== undefined && task.recurrence !== null) {
     const rule = record(task.recurrence, 'Recurrence');
     if (!['daily', 'weekdays', 'weekly', 'monthly', 'custom'].includes(String(rule.frequency)) ||
+      (rule.missed !== undefined && rule.missed !== 'skip' && rule.missed !== 'keep') ||
       (rule.interval !== undefined && (!Number.isInteger(rule.interval) || Number(rule.interval) < 1)) ||
       (rule.endDate !== undefined && !validDate(rule.endDate)) ||
       (rule.daysOfWeek !== undefined && (!Array.isArray(rule.daysOfWeek) ||
@@ -91,7 +94,7 @@ function normalizeTask(item: RecordData, now: string): Task {
       throw new Error('A task has an invalid recurrence rule.');
     }
   }
-  optionalText(task, 'Task', ['description', 'notes', 'priorityId', 'categoryId', 'projectId', 'dueTime']);
+  optionalText(task, 'Task', ['description', 'notes', 'priorityId', 'categoryId', 'projectId', 'dueTime', 'recurrenceSeriesId', 'recurrenceCursor']);
   return {
     ...task,
     title: typeof task.title === 'string' ? task.title : 'Untitled Task',
@@ -139,13 +142,25 @@ export function normalizeWorkspace(value: unknown): WorkspaceData {
     settings.overviewLayout = records(settings.overviewLayout, 'Overview layout')
       .map((widget) => fields(widget, 'Overview widget', [], ['colSpan', 'order']));
   }
+  if (settings.overviewPriorities !== undefined) {
+    const filters = record(settings.overviewPriorities, 'Overview priority filters');
+    for (const levels of Object.values(filters)) {
+      if (!Array.isArray(levels) || !levels.every((level) => [1, 2, 3, 4].includes(level))) {
+        throw new Error('Invalid Overview priority filter.');
+      }
+    }
+  }
   if (settings.daysToEvent != null) {
     const event = fields(record(settings.daysToEvent, 'Countdown'), 'Countdown', ['title', 'targetDate']);
     if (!validDate(event.targetDate)) throw new Error('Countdown target date is invalid.');
     settings.daysToEvent = { ...event, targetDate: backupDate(event.targetDate, '').slice(0, 10) };
   }
+  const tasks = records(source.tasks, 'Tasks', true).map((item) => normalizeTask(item, now));
+  const migration = source.series === undefined && source.slots === undefined ? migrateSeries(tasks) : undefined;
+  const { series, slots } = migration ?? validateRecurrence(source, tasks, now);
+  const linked = new Map(migration?.links.map((task) => [task.id, task]));
   return {
-    tasks: records(source.tasks, 'Tasks', true).map((item) => normalizeTask(item, now)),
+    tasks: tasks.map((task) => linked.get(task.id) ?? task), series, slots,
     priorities: records(source.priorities, 'Priorities').map((item) => fields(item, 'Priority', ['name', 'color'], ['level'])),
     categories: records(source.categories, 'Categories').map((item) => fields(item, 'Category', ['name', 'color'])),
     projects: records(source.projects, 'Projects').map((item) => ({
@@ -169,4 +184,66 @@ export function normalizeWorkspace(value: unknown): WorkspaceData {
     }),
     settings,
   } as unknown as WorkspaceData;
+}
+
+function validateRecurrence(source: RecordData, tasks: Task[], now: string) {
+  const date = (value: unknown): value is string => typeof value === 'string' && isCalendarDate(value);
+  const series = records(source.series, 'Recurring series');
+  const slots = records(source.slots, 'Occurrence slots');
+  for (const entry of series) {
+    if (typeof entry.version !== 'string' || !entry.version || !Array.isArray(entry.revisions) || !entry.revisions.length ||
+      (entry.cursor !== undefined && !date(entry.cursor)) || (entry.endsAfter !== undefined && !date(entry.endsAfter)) ||
+      !Array.isArray(entry.skipped)) throw new Error('Invalid recurring series.');
+    let previous = '';
+    for (const raw of entry.revisions) {
+      const revision = record(raw, 'Series revision');
+      if (!date(revision.from) || revision.from <= previous || (revision.anchor !== undefined && !date(revision.anchor))) throw new Error('Invalid series revision date.');
+      previous = revision.from;
+      const defaults = record(revision.defaults, 'Series defaults');
+      if (typeof defaults.title !== 'string' || !revision.rule) throw new Error('Invalid recurring series defaults.');
+      const normalized = normalizeTask({ ...defaults, id: entry.id, recurrence: revision.rule }, now);
+      revision.defaults = {
+        title: normalized.title, description: normalized.description, categoryId: normalized.categoryId,
+        projectId: normalized.projectId, priorityId: normalized.priorityId, dueTime: normalized.dueTime,
+        duration: normalized.duration, tags: normalized.tags, subtasks: normalized.subtasks, notes: normalized.notes,
+        reminder: normalized.reminder, isTopPriority: normalized.isTopPriority,
+      };
+    }
+    for (const raw of entry.skipped) {
+      const range = record(raw, 'Skipped dates');
+      if (!date(range.from) || !date(range.through) || range.from > range.through || !date(range.revision) ||
+        range.revision > range.from || (range.anchor !== undefined && !date(range.anchor))) throw new Error('Invalid skipped date range.');
+      if (range.rule !== undefined) {
+        normalizeTask({ id: entry.id, recurrence: range.rule }, now);
+        if (record(range.rule, 'Skipped schedule').missed !== 'skip') throw new Error('Invalid skipped schedule.');
+      }
+    }
+  }
+  const taskIds = new Set<string>();
+  const taskMap = new Map(tasks.map((task) => [task.id, task]));
+  const firstRevisionDates = new Map(series.map((entry) => [entry.id, (entry.revisions as RecordData[])[0].from as string]));
+  const deletionTokens = new Set<string>();
+  for (const slot of slots) {
+    if (typeof slot.seriesId !== 'string' || !firstRevisionDates.has(slot.seriesId) || !date(slot.date) ||
+      slot.date < firstRevisionDates.get(slot.seriesId)! ||
+      slot.id !== slotId(slot.seriesId, slot.date) ||
+      (slot.missed !== undefined && slot.missed !== 'skip' && slot.missed !== 'keep') ||
+      (slot.deleted !== undefined && (slot.taskId !== undefined || typeof slot.deleted !== 'string' || !slot.deleted))) {
+      throw new Error('Invalid occurrence slot.');
+    }
+    if (typeof slot.deleted === 'string') {
+      if (deletionTokens.has(slot.deleted)) throw new Error('Duplicate occurrence deletion marker.');
+      deletionTokens.add(slot.deleted);
+    }
+    if (slot.taskId !== undefined) {
+      const task = typeof slot.taskId === 'string' ? taskMap.get(slot.taskId) : undefined;
+      if (!task || taskIds.has(task.id) || task.recurrenceSeriesId !== slot.seriesId ||
+        (task.occurrenceSlotId && task.occurrenceSlotId !== slot.id)) throw new Error('Invalid occurrence task reference.');
+      taskIds.add(task.id);
+    }
+  }
+  for (const task of tasks) {
+    if (task.occurrenceSlotId && !taskIds.has(task.id)) throw new Error('Missing occurrence slot.');
+  }
+  return { series, slots };
 }

@@ -841,3 +841,58 @@ input:focus, textarea:focus, select:focus {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.sidebar-beta {
+  position: relative;
+}
+
+.sidebar-beta-version {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 5;
+  padding: 0.35rem 0.5rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+.sidebar-beta:hover .sidebar-beta-version,
+.sidebar-beta:focus .sidebar-beta-version {
+  display: block;
+}
+
+.inline-category,
+.recurrence-weekdays,
+.overview-priority-options {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 0.5rem;
+  border: 1px solid var(--border-color);
+  padding: 0.5rem;
+}
+
+.task-editor-schedule > label,
+.task-editor-schedule select,
+.task-editor-schedule input:not([type="checkbox"]) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.inline-category input {
+  width: 100%;
+  min-width: 0;
+}
+
+.inline-category label {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 430px) {
+  .inline-category .btn {
+    white-space: normal;
+  }
+}

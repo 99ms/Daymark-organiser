@@ -13,11 +13,15 @@ import {
   DEFAULT_NOTES,
   SAMPLE_TASKS,
 } from './sampleData.ts';
+import type { OccurrenceSlot, RecurringSeries } from '../types/index.ts';
+import { migrateSeries } from '../utils/recurringSeries.ts';
 import { normalizeWorkspace } from './workspaceBackup.ts';
 import { ACTIVE_TIMER_STORAGE_KEY, applySessionToTask, createFinalizedSession, parseActiveTimerState } from '../utils/timerUtils.ts';
 
 export interface WorkspaceData {
   tasks: Task[];
+  series?: RecurringSeries[];
+  slots?: OccurrenceSlot[];
   priorities: Priority[];
   categories: Category[];
   projects: Project[];
@@ -46,6 +50,8 @@ interface OrganiserDB extends DBSchema {
     value: Task;
     indexes: { 'by-dueDate': string; 'by-category': string; 'by-priority': string };
   };
+  series: { key: string; value: RecurringSeries };
+  slots: { key: string; value: OccurrenceSlot };
   priorities: { key: string; value: Priority };
   categories: { key: string; value: Category };
   projects: { key: string; value: Project };
@@ -57,14 +63,25 @@ interface OrganiserDB extends DBSchema {
 }
 
 const DB_NAME = 'DailyOrganiserDB';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
+export const DATABASE_UPGRADE_BLOCKED = 'daymark-database-upgrade-blocked';
 
 let dbPromise: Promise<IDBPDatabase<OrganiserDB>> | null = null;
 
 export function getDB() {
   if (!dbPromise) {
     dbPromise = openDB<OrganiserDB>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
+      upgrade(db, oldVersion, _newVersion, tx) {
+        const series = db.createObjectStore('series', { keyPath: 'id' });
+        const slots = db.createObjectStore('slots', { keyPath: 'id' });
+        if (oldVersion > 0) void tx.objectStore('tasks').getAll().then((tasks) => {
+          const migrated = migrateSeries(tasks);
+          const settings = tx.objectStore('settings');
+          const preferences = settings.get('user_settings').then((existing) =>
+            existing ? undefined : settings.put({ ...DEFAULT_SETTINGS, id: 'user_settings' }));
+          return Promise.all([preferences, ...migrated.series.map((entry) => series.add(entry)), ...migrated.slots.map((slot) => slots.add(slot)),
+            ...migrated.links.map((task) => tx.objectStore('tasks').put(task))]);
+        }).catch(() => { try { tx.abort(); } catch { /* Already aborted. */ } });
         if (!db.objectStoreNames.contains('tasks')) {
           const taskStore = db.createObjectStore('tasks', { keyPath: 'id' });
           taskStore.createIndex('by-dueDate', 'dueDate');
@@ -83,11 +100,12 @@ export function getDB() {
       },
       blocked(currentVersion, blockedVersion) {
         console.warn(`Database upgrade from v${currentVersion} to v${blockedVersion} blocked.`);
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event(DATABASE_UPGRADE_BLOCKED));
       },
       blocking(currentVersion, blockedVersion, event) {
         console.warn(`Database connection (v${currentVersion}) blocking v${blockedVersion} upgrade. Closing connection.`);
         // Close database connection so the upgrade request can proceed without hanging
-        const db = (event.target as any)?.result;
+        const db = event.target as IDBDatabase | null;
         if (db && typeof db.close === 'function') {
           db.close();
         }
@@ -107,7 +125,7 @@ export function getDB() {
 }
 
 const collections = ['tasks', 'priorities', 'categories', 'projects', 'goals', 'notes', 'templates'] as const;
-const workspaceStores = [...collections, 'settings'] as const;
+const workspaceStores = [...collections, 'series', 'slots', 'settings'] as const;
 const recoveryStores = [...workspaceStores, 'safety_snapshots'] as const;
 
 type WorkspaceTransaction<Mode extends 'readonly' | 'readwrite' = 'readonly' | 'readwrite'> =
@@ -129,6 +147,7 @@ async function readWorkspace(tx: WorkspaceTransaction) {
   ]);
   return {
     data: {
+      series: await tx.objectStore('series').getAll(), slots: await tx.objectStore('slots').getAll(),
       tasks, priorities, categories, projects, goals, notes, templates,
       settings: preferences?.id === 'user_settings' ? preferences : DEFAULT_SETTINGS,
     },
@@ -160,6 +179,8 @@ async function writeWorkspace(tx: WorkspaceTransaction<'readwrite'>, data: Works
     const store = tx.objectStore(name);
     for (const item of data[name]) await store.put(item);
   }
+  for (const entry of data.series ?? []) await tx.objectStore('series').put(entry);
+  for (const slot of data.slots ?? []) await tx.objectStore('slots').put(slot);
   await tx.objectStore('settings').put({ ...data.settings, id: 'user_settings' });
 }
 
@@ -199,14 +220,95 @@ export async function writeWorkspaceRecord<S extends EditableStore>(
   database?: IDBPDatabase<OrganiserDB>,
 ) {
   const db = database ?? await getDB();
-  const tx = db.transaction([name, 'settings'], 'readwrite');
+  const tx = db.transaction([name, 'settings', 'series'], 'readwrite');
   return finishTransaction(tx, async () => {
     const revision = await tx.objectStore('settings').get('workspace_generation');
     assertWorkspaceGeneration(revision?.id === 'workspace_generation' ? revision.generation : INITIAL_GENERATION, generation);
     const store = tx.objectStore(name);
     if ('put' in operation) await store.put(operation.put);
-    else await store.delete(operation.delete);
+    else {
+      if (name === 'projects') {
+        const series = tx.objectStore('series');
+        for (const entry of await series.getAll()) {
+          if (entry.revisions.some(({ defaults }) => defaults.projectId === operation.delete)) {
+            await series.put({ ...entry, version: crypto.randomUUID(), revisions: entry.revisions.map((revision) =>
+              revision.defaults.projectId === operation.delete
+                ? { ...revision, defaults: { ...revision.defaults, projectId: undefined } } : revision) });
+          }
+        }
+      }
+      await store.delete(operation.delete);
+    }
   });
+}
+
+export async function patchWorkspaceSettings(
+  generation: string, patch: Partial<UserSettings>, database?: IDBPDatabase<OrganiserDB>,
+) {
+  const db = database ?? await getDB();
+  const tx = db.transaction(['settings'], 'readwrite');
+  const merged = await finishTransaction(tx, async () => {
+    const store = tx.objectStore('settings');
+    const revision = await store.get('workspace_generation');
+    assertWorkspaceGeneration(revision?.id === 'workspace_generation' ? revision.generation : INITIAL_GENERATION, generation);
+    const record = await store.get('user_settings');
+    const previous = record?.id === 'user_settings' ? record : DEFAULT_SETTINGS;
+    const next = { ...previous, ...patch, id: 'user_settings' as const };
+    if (patch.overviewPriorities) next.overviewPriorities = { ...previous.overviewPriorities, ...patch.overviewPriorities };
+    await store.put(next);
+    return next;
+  });
+  try { localStorage.setItem(ACTIVE_TIMER_STORAGE_KEY, crypto.randomUUID()); } catch { /* Recover on foreground. */ }
+  return merged;
+}
+
+/** Category changes and affected task links commit together. */
+export async function writeCategory(
+  generation: string, operation: { put: Category } | { delete: string },
+  database?: IDBPDatabase<OrganiserDB>,
+) {
+  const db = database ?? await getDB();
+  const tx = db.transaction(['categories', 'tasks', 'notes', 'templates', 'settings', 'series'], 'readwrite');
+  await finishTransaction(tx, async () => {
+    const revision = await tx.objectStore('settings').get('workspace_generation');
+    assertWorkspaceGeneration(revision?.id === 'workspace_generation' ? revision.generation : INITIAL_GENERATION, generation);
+    const categories = tx.objectStore('categories');
+    if ('put' in operation) {
+      const category = { ...operation.put, name: operation.put.name.trim() };
+      if (!category.name) throw new Error('Enter a category name.');
+      if ((await categories.getAll()).some((entry) => entry.id !== category.id &&
+          entry.name.trim().toLowerCase() === category.name.toLowerCase())) {
+        throw new Error('A category with that name already exists.');
+      }
+      await categories.put(category);
+      return;
+    }
+    const id = operation.delete;
+    const tasks = tx.objectStore('tasks');
+    for (const task of await tasks.getAll()) {
+      if (task.categoryId === id) await tasks.put({ ...task, categoryId: '' });
+    }
+    const notes = tx.objectStore('notes');
+    for (const note of await notes.getAll()) {
+      if (note.categoryId === id) await notes.put({ ...note, categoryId: undefined });
+    }
+    const templates = tx.objectStore('templates');
+    for (const template of await templates.getAll()) {
+      if (template.tasks.some((task) => task.categoryId === id)) {
+        await templates.put({ ...template, tasks: template.tasks.map((task) => task.categoryId === id
+          ? { ...task, categoryId: '' } : task) });
+      }
+    }
+    const series = tx.objectStore('series');
+    for (const entry of await series.getAll()) {
+      if (entry.revisions.some(({ defaults }) => defaults.categoryId === id)) {
+        await series.put({ ...entry, version: crypto.randomUUID(), revisions: entry.revisions.map((revision) =>
+          revision.defaults.categoryId === id ? { ...revision, defaults: { ...revision.defaults, categoryId: '' } } : revision) });
+      }
+    }
+    await categories.delete(id);
+  });
+  try { localStorage.setItem(ACTIVE_TIMER_STORAGE_KEY, crypto.randomUUID()); } catch { /* Recover on foreground. */ }
 }
 
 /** Return a portable copy. Live work becomes a finished segment in the copy only. */
@@ -284,6 +386,8 @@ export async function replaceWorkspace(request: Replacement, expectedGeneration:
     const trigger = request.kind === 'import' ? 'before_import' : request.kind === 'reset' ? 'before_reset' : 'before_restore';
     await storeSnapshot(tx, backupData(outgoing, now), trigger, now, request.kind === 'restore' ? request.id : undefined);
     for (const name of collections) await tx.objectStore(name).clear();
+    await tx.objectStore('series').clear();
+    await tx.objectStore('slots').clear();
     await writeWorkspace(tx, data);
     const settings = tx.objectStore('settings');
     await settings.delete('active_task_timer');

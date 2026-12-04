@@ -1,8 +1,9 @@
+import { createSeries, planSeries } from './recurringSeries.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   INITIAL_GENERATION, createSafetySnapshot, exportWorkspaceJSON, getSafetySnapshots,
-  initializeDatabaseWithSeedData, readWorkspaceSnapshot, replaceWorkspace, writeWorkspaceRecord,
+  initializeDatabaseWithSeedData, readWorkspaceSnapshot, replaceWorkspace, writeWorkspaceRecord, writeCategory, patchWorkspaceSettings,
 } from '../services/db.ts';
 import { TimerCoordinator, setDefaultDbGetter } from './timerCoordinator.ts';
 
@@ -234,4 +235,76 @@ test('import normalizes supported legacy date representations before rendering',
   assert.equal(data.tasks[0].dueDate, '2026-10-28');
   assert.equal(data.notes[0].content, 'Original text');
   assert.ok(Number.isFinite(Date.parse(data.notes[0].updatedAt)));
+});
+
+test('category mutations are generation checked and preserve related task history', async () => {
+  const { db, failNextWrite } = database();
+  const category = { id: 'custom-category', name: '  Studio  ', color: '#112233' };
+  await writeCategory(INITIAL_GENERATION, { put: category }, db);
+  await assert.rejects(writeCategory(INITIAL_GENERATION, { put: { ...category, id: 'duplicate', name: 'STUDIO' } }, db), /already exists/);
+  await assert.rejects(writeCategory(INITIAL_GENERATION, { put: { ...category, name: ' ' } }, db), /category name/);
+  const { data } = await readWorkspaceSnapshot(db);
+  assert.equal(data.categories[0].name, 'Studio');
+  const history = [{ id: 'segment', startedAt: 1000, endedAt: 3000, durationSeconds: 2 }];
+  const task = {
+    id: 'task', title: 'Track', categoryId: category.id, tags: [], priorityId: '',
+    completed: true, createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z',
+    dueDate: '2026-11-01', recurrence: { frequency: 'daily', missed: 'keep' } as const,
+    recurrenceSeriesId: 'series', timerSessions: history, totalTrackedSeconds: 2,
+  };
+  await writeWorkspaceRecord('tasks', INITIAL_GENERATION, { put: task }, db);
+  failNextWrite('tasks');
+  await assert.rejects(writeCategory(INITIAL_GENERATION, { delete: category.id }, db));
+  assert.equal((await readWorkspaceSnapshot(db)).data.tasks[0].categoryId, category.id);
+  await writeCategory(INITIAL_GENERATION, { delete: category.id }, db);
+  const snapshot = await readWorkspaceSnapshot(db);
+  assert.deepEqual(snapshot.data.tasks[0], { ...task, categoryId: '' });
+  assert.equal(snapshot.data.categories.length, 0);
+  await replaceWorkspace({ kind: 'import', json: '{"tasks":[]}' }, INITIAL_GENERATION, db);
+  await assert.rejects(writeCategory(INITIAL_GENERATION, { put: category }, db));
+});
+
+test('independent Overview filters merge concurrently and survive workspace export and restore', async () => {
+  const { db } = database();
+  await Promise.all([
+    patchWorkspaceSettings(INITIAL_GENERATION, { overviewPriorities: { priorities: [] } }, db),
+    patchWorkspaceSettings(INITIAL_GENERATION, { overviewPriorities: { upcoming: [1, 2, 3, 4] } }, db),
+  ]);
+  const expected = { priorities: [], upcoming: [1, 2, 3, 4] };
+  const exported = await exportWorkspaceJSON(db);
+  const saved = await createSafetySnapshot('manual', db);
+  assert.deepEqual(JSON.parse(exported).settings.overviewPriorities, expected);
+  await replaceWorkspace({ kind: 'import', json: '{"tasks":[]}' }, INITIAL_GENERATION, db);
+  const { generation } = await readWorkspaceSnapshot(db);
+  await replaceWorkspace({ kind: 'restore', id: saved.id }, generation, db);
+  assert.deepEqual((await readWorkspaceSnapshot(db)).data.settings.overviewPriorities, expected);
+});
+
+test('series writes, slots and generated tasks roll back together and serialize competing tabs', async () => {
+  const { db, failNextWrite } = database();
+  setDefaultDbGetter(async () => db);
+  const date = '2028-02-28';
+  const now = '2028-02-29T12:00:00Z';
+  await replaceWorkspace({ kind: 'import', json: backup({ ...custom, dueDate: date } as typeof custom) }, INITIAL_GENERATION, db);
+  const original = await readWorkspaceSnapshot(db);
+  const task = { ...original.data.tasks[0], recurrence: { frequency: 'daily', missed: 'keep' } as const };
+  const { series, slot } = createSeries(task);
+  const a = new TimerCoordinator().forWorkspace(original.generation);
+  const b = new TimerCoordinator().forWorkspace(original.generation);
+  await a.mutateTasks(() => ({ changes: [{ id: task.id, patch: () => ({
+    recurrence: task.recurrence, recurrenceSeriesId: series.id, occurrenceSlotId: slot.id,
+  }) }], series: [series], slots: [slot] }));
+  const reconcile = (coordinator: TimerCoordinator) => coordinator.mutateTasks((tasks, series, slots) =>
+    planSeries(tasks, series, slots, '2028-02-29', now).plan);
+  failNextWrite('tasks');
+  await assert.rejects(reconcile(a), /Injected write failure/);
+  assert.equal((await readWorkspaceSnapshot(db)).data.slots?.length, 1);
+  await Promise.all([reconcile(a), reconcile(b)]);
+  const saved = await readWorkspaceSnapshot(db);
+  assert.equal(saved.data.tasks.length, 2);
+  assert.equal(saved.data.slots?.length, 2);
+  const exported = await exportWorkspaceJSON(db);
+  await replaceWorkspace({ kind: 'import', json: exported }, saved.generation, db);
+  assert.equal((await readWorkspaceSnapshot(db)).data.series?.[0].id, series.id);
+  await assert.rejects(reconcile(a), /workspace/i);
 });

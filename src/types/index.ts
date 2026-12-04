@@ -16,7 +16,10 @@ export type ViewMode =
 
 export type RecurrenceFrequency = 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'custom';
 
+export type MissedOccurrencePolicy = 'skip' | 'keep';
+
 export interface RecurrenceRule {
+  missed?: MissedOccurrencePolicy;
   frequency: RecurrenceFrequency;
   interval?: number; // e.g., every 2 weeks
   daysOfWeek?: number[]; // 0=Sun, 1=Mon...
@@ -65,6 +68,11 @@ export interface Task {
   completedAt?: string;
   recurrence?: RecurrenceRule;
   recurrenceSourceId?: string;
+  recurrenceSeriesId?: string;
+  occurrenceSlotId?: string;
+  occurrenceOverrides?: (keyof Task)[];
+  recurrenceCursor?: string;
+  recurrenceSkipped?: boolean;
   reminder?: ReminderType;
   subtasks: Subtask[];
   notes?: string;
@@ -169,6 +177,7 @@ export interface DaysToEvent {
 }
 
 export interface UserSettings {
+  overviewPriorities?: Partial<Record<string, number[]>>;
   theme: 'light' | 'dark' | 'amoled' | 'system' | string; // supports custom theme IDs
   accentColor: string;
   startOfWeek: 0 | 1; // 0 = Sunday, 1 = Monday
@@ -203,4 +212,28 @@ export interface ToastMessage {
   message: string;
   type?: 'info' | 'success' | 'warning' | 'error';
   undoAction?: () => void;
+}
+export interface SeriesRevision {
+  from: string;
+  anchor?: string;
+  rule: RecurrenceRule;
+  defaults: Pick<Task, 'title' | 'priorityId' | 'categoryId' | 'projectId' | 'description' | 'duration' | 'dueTime' | 'tags' | 'subtasks' | 'notes' | 'reminder' | 'isTopPriority'>;
+}
+
+export interface RecurringSeries {
+  id: string;
+  version: string;
+  revisions: SeriesRevision[];
+  cursor?: string;
+  endsAfter?: string;
+  skipped: { from: string; through: string; revision: string; rule?: RecurrenceRule; anchor?: string }[];
+}
+
+export interface OccurrenceSlot {
+  id: string;
+  seriesId: string;
+  date: string;
+  taskId?: string;
+  deleted?: string;
+  missed?: RecurrenceRule['missed'];
 }

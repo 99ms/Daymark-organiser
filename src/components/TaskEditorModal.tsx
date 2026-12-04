@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
-import type { Task, RecurrenceFrequency, ReminderType } from '../types';
-import { X, Calendar, Clock, Tag, Repeat, Bell, Flag, Folder, Trash2, Plus } from 'lucide-react';
+import type { Task, RecurrenceFrequency, ReminderType, MissedOccurrencePolicy } from '../types';
+import { X, Calendar, Clock, Tag, Bell, Flag, Folder, Trash2, Plus } from 'lucide-react';
 import { format } from 'date-fns';
+import { isCalendarDate, taskScheduleFields } from '../utils/taskUtils';
 import { useModalFocus } from '../utils/useModalFocus';
 
 interface TaskEditorModalProps {
@@ -24,10 +25,12 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
     tasks,
     addTask,
     updateTask,
+    seriesVersions,
     priorities,
     categories,
+    addCategory,
+    settings,
     projects,
-    selectedDate,
     addSubtask,
     toggleSubtask,
     deleteSubtask,
@@ -39,15 +42,25 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
   const [description, setDescription] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('');
-  const [duration, setDuration] = useState<number | ''>(30);
+  const [duration, setDuration] = useState<number | ''>('');
   const [priorityId, setPriorityId] = useState('p-med');
-  const [categoryId, setCategoryId] = useState('c-work');
+  const [categoryId, setCategoryId] = useState('');
   const [projectId, setProjectId] = useState('');
   const [tagsInput, setTagsInput] = useState('');
   const [isTopPriority, setIsTopPriority] = useState(false);
   const [notes, setNotes] = useState('');
   const [reminder, setReminder] = useState<ReminderType>('none');
-  const [hasRecurrence, setHasRecurrence] = useState(false);
+  const [schedule, setSchedule] = useState<'none' | 'date' | 'daily' | 'custom'>('none');
+  const [missed, setMissed] = useState<MissedOccurrencePolicy | ''>('skip');
+  const [interval, setIntervalValue] = useState(1);
+  const [endDate, setEndDate] = useState('');
+  const [weekdays, setWeekdays] = useState<number[]>([]);
+  const [newCategory, setNewCategory] = useState(false);
+  const [categoryName, setCategoryName] = useState('');
+  const [categoryColor, setCategoryColor] = useState('#6366f1');
+  const [seriesVersion, setSeriesVersion] = useState<string>();
+  const [scope, setScope] = useState<'one' | 'future' | 'end'>('one');
+  const [error, setError] = useState('');
   const [recFreq, setRecFreq] = useState<RecurrenceFrequency>('daily');
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
 
@@ -55,17 +68,27 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
     if (isOpen) {
       setTitle(task?.title || '');
       setDescription(task?.description || '');
-      setDueDate(task ? task.dueDate : (defaultDate || selectedDate || format(new Date(), 'yyyy-MM-dd')));
+      setDueDate(task?.dueDate ?? defaultDate ?? '');
       setDueTime(task?.dueTime || '');
-      setDuration(task ? (task.duration ?? '') : 30);
-      setPriorityId(task?.priorityId || priorities[0]?.id || 'p-med');
-      setCategoryId(task?.categoryId || categories[0]?.id || 'c-work');
+      setDuration(task?.duration ?? '');
+      setPriorityId(task?.priorityId || settings.defaultPriorityId || priorities[0]?.id || 'p-med');
+      setCategoryId(task?.categoryId || '');
+      setNewCategory(false);
+      setCategoryName('');
+      setError('');
+      setScope('one');
+      setSeriesVersion(task?.recurrenceSeriesId ? seriesVersions[task.recurrenceSeriesId] : undefined);
       setProjectId(task?.projectId || '');
       setTagsInput(task?.tags ? task.tags.join(', ') : '');
       setIsTopPriority(task?.isTopPriority || false);
       setNotes(task?.notes || '');
       setReminder(task?.reminder || 'none');
-      setHasRecurrence(!!task?.recurrence);
+      setSchedule(task?.recurrence ? (task.recurrence.frequency === 'daily' && (task.recurrence.interval ?? 1) === 1 ? 'daily' : 'custom')
+        : (task ? task.dueDate : defaultDate) ? 'date' : 'none');
+      setMissed(task?.recurrence ? task.recurrence.missed ?? '' : 'skip');
+      setIntervalValue(task?.recurrence?.interval ?? 1);
+      setEndDate(task?.recurrence?.endDate ?? '');
+      setWeekdays(task?.recurrence?.daysOfWeek ?? []);
       setRecFreq(task?.recurrence?.frequency || 'daily');
       setNewSubtaskTitle('');
     }
@@ -73,6 +96,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
   }, [isOpen, task?.id]);
 
   if (!isOpen) return null;
+  const originalLegacy = !!task?.recurrence && !task.recurrence.missed;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,43 +113,49 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
         }
       });
 
-    const recurrence = hasRecurrence
-      ? task?.recurrence?.frequency === recFreq ? task.recurrence : { frequency: recFreq }
-      : undefined;
+    if (schedule !== 'none' && !isCalendarDate(dueDate)) {
+      setError('Choose a valid scheduled date.');
+      return;
+    }
+    if ((schedule === 'daily' || schedule === 'custom') && endDate && endDate < dueDate) {
+      setError('The end date must be on or after the start date.');
+      return;
+    }
+    const frequency = schedule === 'daily' ? 'daily' : recFreq;
+    const recurrence = schedule === 'daily' || schedule === 'custom' ? {
+      ...task?.recurrence,
+      frequency,
+      interval: schedule === 'daily' ? 1 : interval,
+      endDate: endDate || undefined,
+      daysOfWeek: frequency === 'custom' ? weekdays : undefined,
+      missed: missed || undefined,
+    } : undefined;
+    // Keep the legacy rule unchanged when the user made no scheduling changes.
+    const originalRule = task?.recurrence;
+    const savedRule = originalRule && recurrence && !missed && frequency === originalRule.frequency &&
+      interval === (originalRule.interval ?? 1) && endDate === (originalRule.endDate ?? '') &&
+      weekdays.join(',') === (originalRule.daysOfWeek ?? []).join(',')
+      ? originalRule : recurrence;
 
-    if (task) {
-      await updateTask({
-        ...task,
-        title: title.trim(),
-        description,
-        dueDate,
-        dueTime: dueTime || undefined,
-        duration: duration === '' ? undefined : duration,
-        priorityId,
-        categoryId,
-        projectId: projectId || undefined,
-        tags: parsedTags,
-        isTopPriority,
-        notes,
-        reminder,
-        recurrence,
-      }, task);
-    } else {
-      await addTask({
-        title: title.trim(),
-        description,
-        dueDate,
-        dueTime: dueTime || undefined,
-        duration: duration === '' ? undefined : duration,
-        priorityId,
-        categoryId,
-        projectId: projectId || undefined,
-        tags: parsedTags,
-        isTopPriority,
-        notes,
-        reminder,
-        recurrence,
-      });
+    const fields = {
+      title: title.trim(),
+      description,
+      ...taskScheduleFields(schedule !== 'none', dueDate, dueTime, duration),
+      priorityId,
+      categoryId,
+      projectId: projectId || undefined,
+      tags: parsedTags,
+      isTopPriority,
+      notes,
+      reminder,
+      recurrence: savedRule,
+    };
+    try {
+      if (task) await updateTask({ ...task, ...fields }, task, scope, seriesVersion);
+      else await addTask(fields);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not save task.');
+      return;
     }
     onClose();
   };
@@ -187,14 +217,31 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             />
           </div>
 
+          <label>
+            Scheduling
+            <select value={schedule} onChange={(event) => {
+              const next = event.target.value as typeof schedule;
+              setSchedule(next);
+              if (next === 'daily' && !dueDate) setDueDate(format(new Date(), 'yyyy-MM-dd'));
+              if (next === 'date' && !dueDate && defaultDate) setDueDate(defaultDate);
+            }}>
+              <option value="none">No due date</option>
+              <option value="date">Specific date</option>
+              <option value="daily">Daily task</option>
+              <option value="custom">Custom recurring</option>
+            </select>
+          </label>
+          {error && <p role="alert">{error}</p>}
           <div className="task-editor-schedule">
+            {schedule !== 'none' && <>
             <div>
               <label htmlFor="task-edit-due-date" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                <Calendar size={14} /> DUE DATE
+                <Calendar size={14} /> {schedule === 'date' ? 'DUE DATE' : 'START DATE'}
               </label>
               <input
                 id="task-edit-due-date"
                 type="date"
+                required
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
                 style={{ width: '100%', marginTop: '0.25rem' }}
@@ -214,6 +261,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
               />
             </div>
 
+            </>}
             <div>
               <label htmlFor="task-edit-duration" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
                 EST. DURATION (MINS)
@@ -230,7 +278,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.75rem' }}>
             <div>
               <label htmlFor="task-edit-priority" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                 <Flag size={14} /> PRIORITY
@@ -255,20 +303,44 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
               </label>
               <select
                 id="task-edit-category"
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
+                value={newCategory ? '__create_category__' : (categories.some((c) => c.id === categoryId) ? categoryId : '')}
+                onChange={(event) => {
+                  if (event.target.value === '__create_category__') setNewCategory(true);
+                  else {
+                    setNewCategory(false);
+                    setCategoryId(event.target.value);
+                  }
+                }}
                 style={{ width: '100%', marginTop: '0.25rem' }}
               >
+                <option value="">No category</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
                 ))}
+                <option value="__create_category__">+ Create new category</option>
               </select>
+              {newCategory && (
+                <fieldset className="inline-category">
+                  <legend>New category</legend>
+                  <label>Name <input value={categoryName} onChange={(event) => setCategoryName(event.target.value)} /></label>
+                  <label>Colour <input type="color" value={categoryColor} onChange={(event) => setCategoryColor(event.target.value)} /></label>
+                  <button type="button" className="btn btn-secondary" onClick={async () => {
+                    const id = crypto.randomUUID();
+                    if (await addCategory({ id, name: categoryName, color: categoryColor })) {
+                      setCategoryId(id);
+                      setNewCategory(false);
+                      setCategoryName('');
+                    }
+                  }}>Create and select</button>
+                  <button type="button" className="btn btn-secondary" onClick={() => setNewCategory(false)}>Cancel</button>
+                </fieldset>
+              )}
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.75rem' }}>
             <div>
               <label htmlFor="task-edit-project" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                 <Folder size={14} /> PROJECT
@@ -303,44 +375,48 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-            <div>
-              <label
-                htmlFor="task-edit-recurrence-check"
-                style={{
-                  fontSize: '0.82rem',
-                  color: 'var(--text-secondary)',
-                  fontWeight: 600,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  cursor: 'pointer',
-                }}
-              >
-                <input
-                  id="task-edit-recurrence-check"
-                  type="checkbox"
-                  checked={hasRecurrence}
-                  onChange={(e) => setHasRecurrence(e.target.checked)}
-                />
-                <Repeat size={14} /> RECURRING TASK
-              </label>
-              {hasRecurrence && (
-                <select
-                  id="task-edit-recurrence-freq"
-                  aria-label="Recurrence frequency"
-                  value={recFreq}
-                  onChange={(e) => setRecFreq(e.target.value as RecurrenceFrequency)}
-                  style={{ width: '100%', marginTop: '0.25rem' }}
-                >
-                  <option value="daily">Every day</option>
-                  <option value="weekdays">Weekdays (Mon-Fri)</option>
-                  <option value="weekly">Every week</option>
-                  <option value="monthly">Every month</option>
+          {(task?.recurrenceSeriesId || task?.recurrence) && (
+            <label>Apply changes to
+              <select value={scope} onChange={(event) => setScope(event.target.value as typeof scope)}>
+                <option value="one">This occurrence only</option>
+                <option value="future">This and future occurrences</option>
+                <option value="end">End series after this occurrence</option>
+              </select>
+            </label>
+          )}
+          {scope === 'future' && <p>Future scheduling starts at this occurrence. Recorded work and independent edits are kept.</p>}
+          {scope === 'end' && <p>Saving stops new occurrences after this one and keeps recorded work.</p>}
+          <div className="task-editor-schedule">
+            {(schedule === 'daily' || schedule === 'custom') && (!task?.recurrence || scope === 'future') && <>
+              {schedule === 'custom' && <>
+                <label>Frequency
+                  <select value={recFreq} onChange={(event) => setRecFreq(event.target.value as RecurrenceFrequency)}>
+                    <option value="daily">Daily</option><option value="weekdays">Weekdays</option>
+                    <option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </label>
+                {recFreq !== 'weekdays' && !(recFreq === 'custom' && weekdays.length) && (
+                  <label>Interval <input type="number" min="1" value={interval}
+                    onChange={(event) => setIntervalValue(Math.max(1, Number(event.target.value)))} /></label>
+                )}
+                {recFreq === 'custom' && <fieldset className="recurrence-weekdays"><legend>Repeat on</legend>
+                  {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((label, index) => (
+                    <label key={label}><input type="checkbox" checked={weekdays.includes(index)}
+                      onChange={(event) => setWeekdays((days) => event.target.checked
+                        ? [...days, index].sort() : days.filter((day) => day !== index))} /> {label}</label>
+                  ))}
+                </fieldset>}
+              </>}
+              <label>Missed occurrences
+                <select value={missed} onChange={(event) => setMissed(event.target.value as typeof missed)}>
+                  {originalLegacy && <option value="">After completion (existing)</option>}
+                  <option value="skip">Skip missed occurrences</option>
+                  <option value="keep">Keep missed occurrences</option>
                 </select>
-              )}
-            </div>
-
+              </label>
+              <label>End date <input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
+            </>}
             <div>
               <label htmlFor="task-edit-reminder" style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
                 <Bell size={14} /> REMINDER
@@ -429,7 +505,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                       handleAddSubtaskLocal();
                     }
                   }}
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minWidth: 0 }}
                 />
                 <button type="button" onClick={handleAddSubtaskLocal} className="btn btn-secondary" aria-label="Add subtask to task">
                   <Plus size={16} /> Add

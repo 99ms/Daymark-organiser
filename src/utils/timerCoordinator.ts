@@ -1,3 +1,4 @@
+import type { OccurrenceSlot, RecurringSeries } from '../types/index.ts';
 import { getDB } from '../services/db.ts';
 import type { ActiveTimerState, Task, TimerSession } from '../types';
 import {
@@ -23,9 +24,15 @@ export interface StorageNotificationAdapter {
 }
 
 interface TimerStores {
+  getSeries?: () => Promise<RecurringSeries[]>;
+  getSlots?: () => Promise<OccurrenceSlot[]>;
+  putSeries?: (entry: RecurringSeries) => Promise<unknown>;
+  putSlot?: (slot: OccurrenceSlot) => Promise<unknown>;
   getFocus: () => Promise<FocusWorkflow | null>;
   saveFocus: (state: FocusWorkflow) => Promise<void>;
   getTasks: () => Promise<Task[]>;
+  projectExists?: (id: string) => Promise<boolean>;
+  categoryExists?: (id: string) => Promise<boolean>;
   getTask: (id: string) => Promise<Task | undefined>;
   saveTask: (task: Task) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
@@ -132,7 +139,7 @@ export function setDefaultDbGetter(getter: typeof getDB) {
 export const defaultTransactionalTimerDB: TransactionalTimerDB = {
   async runTransaction<T>(operation: (stores: TimerStores) => Promise<T>, generation?: string): Promise<T> {
     const db = await defaultDbGetter();
-    const tx = db.transaction(['tasks', 'settings'], 'readwrite');
+    const tx = db.transaction(['tasks', 'settings', 'categories', 'series', 'slots', 'projects'], 'readwrite');
     const tasksStore = tx.objectStore('tasks');
     const settingsStore = tx.objectStore('settings');
 
@@ -143,6 +150,12 @@ export const defaultTransactionalTimerDB: TransactionalTimerDB = {
       },
       saveFocus: async (state: FocusWorkflow) => { await settingsStore.put({ id: 'focus_workflow', state }); },
       getTasks: () => tasksStore.getAll(),
+      getSeries: () => tx.objectStore('series').getAll(),
+      getSlots: () => tx.objectStore('slots').getAll(),
+      putSeries: (entry: RecurringSeries) => tx.objectStore('series').put(entry),
+      putSlot: (slot: OccurrenceSlot) => tx.objectStore('slots').put(slot),
+      projectExists: async (id: string) => !!await tx.objectStore('projects').get(id),
+      categoryExists: async (id: string) => !!await tx.objectStore('categories').get(id),
       deleteTask: async (id: string) => { await tasksStore.delete(id); },
       getTask: async (id: string): Promise<Task | undefined> => {
         return await tasksStore.get(id);
@@ -203,7 +216,7 @@ export const defaultTransactionalTimerDB: TransactionalTimerDB = {
 };
 
 export type TaskChange = { id: string; patch: (task: Task, activeTimer: ActiveTimerState | null) => Partial<Task> | null | undefined };
-export type TaskMutationPlan = { changes: TaskChange[]; additions?: Task[] };
+export type TaskMutationPlan = { changes: TaskChange[]; additions?: Task[]; series?: RecurringSeries[]; slots?: OccurrenceSlot[] };
 
 export const timerFields = (task: Task) => ({
   timerSessions: task.timerSessions,
@@ -472,7 +485,7 @@ export class TimerCoordinator {
   }
 
   mutateTasks(
-    changesOrPlan: TaskChange[] | ((tasks: Task[]) => TaskMutationPlan),
+    changesOrPlan: TaskChange[] | ((tasks: Task[], series: RecurringSeries[], slots: OccurrenceSlot[], focus: FocusWorkflow | null, active: ActiveTimerState | null) => TaskMutationPlan),
     additions: Task[] = [],
     now = Date.now(),
   ): Promise<MutationResult & { deletedTasks: Task[] }> {
@@ -481,7 +494,18 @@ export class TimerCoordinator {
       const updatedTasks: Task[] = [];
       const deletedTasks: Task[] = [];
       const plan = typeof changesOrPlan === 'function'
-        ? changesOrPlan(await stores.getTasks()) : { changes: changesOrPlan, additions };
+        ? changesOrPlan(await stores.getTasks(), await stores.getSeries?.() ?? [], await stores.getSlots?.() ?? [], await stores.getFocus(), activeTimer) : { changes: changesOrPlan, additions };
+      for (const entry of plan.series ?? []) {
+        const revisions = [];
+        for (const revision of entry.revisions) {
+          const defaults = { ...revision.defaults };
+          if (defaults.categoryId && stores.categoryExists && !await stores.categoryExists(defaults.categoryId)) defaults.categoryId = '';
+          if (defaults.projectId && stores.projectExists && !await stores.projectExists(defaults.projectId)) defaults.projectId = undefined;
+          revisions.push({ ...revision, defaults });
+        }
+        await stores.putSeries?.({ ...entry, revisions });
+      }
+      for (const slot of plan.slots ?? []) await stores.putSlot?.(slot);
       for (const { id, patch } of plan.changes) {
         const task = await stores.getTask(id);
         if (!task) continue;
@@ -495,6 +519,8 @@ export class TimerCoordinator {
         }
         if (fields) {
           const updated = { ...latest, ...fields, ...timerFields(latest), id };
+          if (fields.categoryId && stores.categoryExists && !await stores.categoryExists(fields.categoryId)) updated.categoryId = '';
+          if (fields.projectId && stores.projectExists && !await stores.projectExists(fields.projectId)) updated.projectId = undefined;
           await stores.saveTask(updated);
           updatedTasks.push(updated);
         } else {
@@ -504,8 +530,12 @@ export class TimerCoordinator {
       }
       for (const task of plan.additions ?? []) {
         if (await stores.getTask(task.id)) continue;
-        await stores.saveTask(task);
-        updatedTasks.push(task);
+        const added = task.categoryId && stores.categoryExists && !await stores.categoryExists(task.categoryId)
+          ? { ...task, categoryId: '' } : task;
+        if (added.projectId && stores.projectExists && !await stores.projectExists(added.projectId)) {
+          await stores.saveTask({ ...added, projectId: undefined });
+        } else await stores.saveTask(added);
+        updatedTasks.push(added);
       }
       return { activeTimer, updatedTasks, deletedTasks };
     }, now);

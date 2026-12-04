@@ -40,11 +40,13 @@ interface OrganiserContextType {
   templates: TaskTemplate[];
   settings: UserSettings;
   loading: boolean;
+  databaseNotice: string;
+  seriesVersions: Record<string, string>;
   toasts: ToastMessage[];
 
   addTask: (taskData: Partial<Task>) => Promise<Task>;
   quickAddTask: (input: string, defaultDueDate?: string) => Promise<Task>;
-  updateTask: (task: Task, original: Task) => Promise<void>;
+  updateTask: (task: Task, original: Task, scope?: 'one' | 'future' | 'end', expectedVersion?: string) => Promise<void>;
   deleteTask: (id: string) => Promise<void>;
   toggleCompleteTask: (id: string) => Promise<void>;
   rescheduleTask: (id: string, newDate: string) => Promise<void>;
@@ -66,8 +68,8 @@ interface OrganiserContextType {
   updatePriority: (priority: Priority) => Promise<void>;
   addPriority: (priority: Priority) => Promise<void>;
   deletePriority: (id: string) => Promise<void>;
-  updateCategory: (category: Category) => Promise<void>;
-  addCategory: (category: Category) => Promise<void>;
+  updateCategory: (category: Category) => Promise<boolean>;
+  addCategory: (category: Category) => Promise<boolean>;
   deleteCategory: (id: string) => Promise<void>;
 
   addProject: (project: Partial<Project>) => Promise<Project>;

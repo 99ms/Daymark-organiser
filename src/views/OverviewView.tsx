@@ -1,3 +1,4 @@
+import { filterOverviewPriorities, overviewPriorityLevels, priorityLevel } from '../utils/taskUtils';
 import React, { useState } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
 import type { Task, OverviewWidgetConfig } from '../types';
@@ -104,6 +105,7 @@ const WIDGET_TITLES: Record<string, string> = {
 export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
   const {
     tasks,
+    priorities,
     projects,
     goals,
     notes,
@@ -206,15 +208,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
   const totalToday = todayTasks.length;
   const percentToday = totalToday > 0 ? Math.round((completedToday / totalToday) * 100) : 0;
 
-  const overdueTasks = tasks.filter((t) => !t.archived && !t.completed && t.dueDate && t.dueDate < todayStr);
-  const topPrioritiesToday = todayTasks.filter((t) => t.isTopPriority && !t.completed);
+  const preferences = settings.overviewPriorities;
+  const byPriority = (a: Task, b: Task) => priorityLevel(b, priorities) - priorityLevel(a, priorities);
+  const visibleByPriority = (list: Task[], widget: string) =>
+    filterOverviewPriorities(list, widget, priorities, preferences);
+  const overdueTasks = visibleByPriority(
+    tasks.filter((t) => !t.archived && !t.completed && t.dueDate && t.dueDate < todayStr), 'overdue-tasks',
+  ).sort(byPriority);
+  const topPrioritiesToday = visibleByPriority(
+    todayTasks.filter((t) => !t.completed), 'top-priorities',
+  ).sort((a, b) => byPriority(a, b) || Number(!!b.isTopPriority) - Number(!!a.isTopPriority));
 
-  const upcomingTasks = tasks
-    .filter((t) => !t.archived && !t.completed && t.dueDate > todayStr)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-    .slice(0, 5);
-
-  const totalScheduledMinutes = todayTasks.reduce((acc, t) => acc + (t.duration || 30), 0);
+  const upcomingTasks = visibleByPriority(
+    tasks.filter((t) => !t.archived && !t.completed && t.dueDate > todayStr), 'upcoming-schedule',
+  ).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || byPriority(a, b)).slice(0, 5);
+  const totalScheduledMinutes = todayTasks.reduce((acc, t) => acc + (t.duration ?? 0), 0);
   let workloadLabel = 'Light';
   let workloadColor = '#10b981';
   if (totalScheduledMinutes > 360) {
@@ -456,7 +464,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
 
             {topPrioritiesToday.length === 0 ? (
               <p style={{ fontSize: 'var(--font-base)', color: 'var(--text-muted)', fontStyle: 'italic', padding: '0.5rem 0' }}>
-                No top priorities designated for today.
+                No tasks match this widget today.
               </p>
             ) : (
               topPrioritiesToday.map((task) => <TaskItem key={task.id} task={task} onEdit={onEditTask} />)
@@ -507,7 +515,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
                   <CheckCircle2 size={36} />
                 </div>
                 <h3 style={{ fontSize: 'var(--font-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>You're all caught up!</h3>
-                <p style={{ fontSize: 'var(--font-base)', color: 'var(--text-secondary)' }}>No overdue tasks. Keep it up!</p>
+                <p style={{ fontSize: 'var(--font-base)', color: 'var(--text-secondary)' }}>No overdue tasks match this widget.</p>
               </div>
             ) : (
               <div style={{ marginTop: '1.25rem' }}>
@@ -545,7 +553,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
 
             {upcomingTasks.length === 0 ? (
               <p style={{ fontSize: 'var(--font-base)', color: 'var(--text-muted)', fontStyle: 'italic', padding: '0.5rem 0' }}>
-                No upcoming tasks scheduled. Create a task with a future date to plan ahead.
+                No upcoming tasks match this widget.
               </p>
             ) : (
               upcomingTasks.map((task) => <TaskItem key={task.id} task={task} onEdit={onEditTask} showDate />)
@@ -1289,10 +1297,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
 
       case 'time-budget': {
         const todayScheduledTasks = tasks.filter((t) => !t.archived && t.dueDate === todayStr);
-        const totalMinutes = todayScheduledTasks.reduce((acc, t) => acc + (t.duration || 30), 0);
+        const totalMinutes = todayScheduledTasks.reduce((acc, t) => acc + (t.duration ?? 0), 0);
         const completedMinutes = todayScheduledTasks
           .filter((t) => t.completed)
-          .reduce((acc, t) => acc + (t.duration || 30), 0);
+          .reduce((acc, t) => acc + (t.duration ?? 0), 0);
         const remainingMinutes = totalMinutes - completedMinutes;
 
         const formatHours = (mins: number) => {
@@ -1619,6 +1627,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
                     </button>
                   </div>
                 </div>
+              )}
+
+              {isCustomizing && ['top-priorities', 'upcoming-schedule', 'overdue-tasks'].includes(widget.id) && (
+                <fieldset className="overview-priority-options" onDragStart={(event) => event.stopPropagation()}>
+                  <legend>{WIDGET_TITLES[widget.id]} priorities</legend>
+                  {['Low', 'Medium', 'High', 'Critical'].map((label, index) => {
+                    const level = index + 1;
+                    const selected = overviewPriorityLevels(widget.id, preferences);
+                    return <label key={label}><input type="checkbox" checked={selected.includes(level)}
+                      onChange={(event) => void updateSettings({ overviewPriorities: {
+                        [widget.id]: event.target.checked ? [...selected, level] : selected.filter((item) => item !== level),
+                      } })} /> {label}</label>;
+                  })}
+                  <button type="button" className="btn btn-secondary" onClick={() => void updateSettings({
+                    overviewPriorities: { [widget.id]: overviewPriorityLevels(widget.id) },
+                  })}>Restore priority defaults</button>
+                </fieldset>
               )}
 
               {/* Widget Content Component */}

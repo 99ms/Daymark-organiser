@@ -17,7 +17,7 @@ Daymark Organiser is designed around frictionless personal productivity:
 - **Projects**: Group related tasks with visual completion metrics.
 - **Goals**: Set and manually track daily, weekly, and monthly targets.
 - **Notes**: Write and edit notes in the workspace.
-- **Recurring Tasks**: Schedule repeating instances without completing future occurrences.
+- **Recurring Tasks**: Edit an individual occurrence or the future series, choose how to handle missed dates, and keep each occurrence’s work history.
 - **Focus Mode**: Distraction-free execution space with an integrated Pomodoro timer.
 - **Customizable Overview**: Personalize your main dashboard with true drag-and-drop widgets.
 - **Custom Themes**: Select built-in presets or create your own custom color themes with live preview.
@@ -31,14 +31,15 @@ Daymark Organiser is designed around frictionless personal productivity:
 
 ### 📊 Customizable Overview Dashboard
 - **Default Experience**: Clean 12-column desktop command center with completion progress, streak tracking, workload indicator, top priorities, and upcoming schedule.
+- **Priority Filters**: Top Priorities and Upcoming Schedule default to High and Critical. Overdue Tasks defaults to all priorities. These filters are configurable per widget.
 - **True Drag-and-Drop**: Reorder widgets freely across the grid with real-time IndexedDB layout persistence.
 - **Widget Customization**: Resize widgets (1/4, 1/2, 3/4, Full width), hide unused widgets, or restore default layouts anytime.
 - **Expanded Widget Library**: Choose from optional widgets, including:
   - *Quick Capture*, *Mini Calendar*, *Focus Session*, *Goal Progress*, *Task Breakdown*, *Productivity Trend*, *Recent Notes*, *Time Budget*, *Quick Tasks*, and *Days To*.
 
 ### 📅 Multi-Horizon Planning
-- **Day View**: Hour-by-hour time blocking and daily reflection space.
-- **Week View**: 7-day column grid with drag-and-drop task rescheduling.
+- **Day View**: View tasks scheduled for a selected date and filter them by category.
+- **Week View**: Seven-day view of scheduled tasks.
 - **Month View**: Comprehensive monthly calendar overview.
 - **Upcoming View**: Chronological schedule for future tasks and upcoming deadlines.
 
@@ -46,7 +47,9 @@ Daymark Organiser is designed around frictionless personal productivity:
 - **Progressive Disclosure**: Expand task cards to view subtasks, notes, tags, category badges, and project links.
 - **Natural Language Parsing**: Quick Add parses inputs like `Review notes tomorrow at 6pm high priority` (`N` hotkey).
 - **Top Priorities**: Pin critical daily deliverables to the top of your workspace.
-- **Recurrence Engine**: Flexible rules (daily, weekdays, weekly, monthly, custom). Completing one occurrence schedules the next without completing future instances.
+- **Scheduling**: Leave tasks unscheduled in Quick Tasks or choose a specific date, daily recurrence, or a custom schedule. Due time and estimated duration are optional.
+- **Recurrence**: Edit this occurrence or this and future occurrences, end a series, and choose Skip or Keep for missed dates. Occurrences retain independent completion and timer history.
+- **Categories**: Tasks start uncategorized. Create a category while editing a task, and rename, recolor, or delete categories in Settings.
 
 ### 🎯 Projects, Goals & Notes
 - **Projects**: Group related tasks with live completion progress.
@@ -165,11 +168,11 @@ npm run preview
 
 ## 🔐 Data, Privacy & Backups
 
-Daymark stores all user data **locally in your browser** via IndexedDB. No personal data, tasks, or notes are transmitted to any remote servers.
+Daymark stores all user data **locally in your browser** via IndexedDB (schema v3). No personal data, tasks, or notes are transmitted to any remote servers.
 
 - **No User Account Required**: Use Daymark immediately without creating an account or logging in.
 - **Local Safety Snapshots**: Daymark keeps five rolling snapshots. Import, reset, and snapshot restore save the outgoing workspace before replacement commits.
-- **Exporting Backups**: In Settings, find **Data Resilience & Local Safety** and choose **Export Backup (JSON)**. The export includes finalized task history and a copy of elapsed work at export time. Tracking continues after export.
+- **Exporting Backups**: In Settings, find **Data Resilience & Local Safety** and choose **Export Backup (JSON)**. The export includes recurring series, occurrence history, finalized timer sessions, and a copy of elapsed work at export time. Tracking continues after export.
 - **Restoring Backups**: **Import Backup JSON** replaces the workspace in one transaction. Empty collections stay empty, and the restored workspace starts with no active timer or Focus session.
 - **Data Protection Warning**: Clearing this site's IndexedDB data removes the workspace and local safety snapshots. Users should periodically export JSON backups for long-term protection.
 
@@ -177,9 +180,9 @@ Daymark stores all user data **locally in your browser** via IndexedDB. No perso
 
 ## 🏷️ Beta Status
 
-This build is **v0.3.0-beta.1**, a beta prerelease. See the [changelog](CHANGELOG.md#030-beta1) for the changes since v0.2.0-beta.3.
+This build is **v0.3.0-beta.2**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. See the [changelog](CHANGELOG.md#030-beta2---2026-12-04) for the changes since v0.3.0-beta.1.
 
-Actual tab foreground recovery after a missed notification is a manual verification item. Synthetic recovery passed in Chromium. Comprehensive screen-reader, custom-theme contrast, physical sleep, long-session, and cross-browser and OS testing are still open. Project and goal detail editing and a template application UI are deferred.
+The v2 migration was exercised with a representative browser fixture. A native upgrade from the older deployed bundle and real foreground recovery after a missed notification remain unverified. See the release changelog for the full beta testing limitations and deferred features.
 
 ---
 

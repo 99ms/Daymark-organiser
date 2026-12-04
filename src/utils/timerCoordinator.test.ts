@@ -1,4 +1,4 @@
-import { planTaskCompletion, planOnboardingCleanup } from './taskUtils.ts';
+import { planTaskCompletion, planOnboardingCleanup, planRecurringOccurrences, orderPriorities, filterOverviewPriorities, taskScheduleFields } from './taskUtils.ts';
 import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -772,5 +772,78 @@ test('all late timer mutations respect an unreconciled Focus deadline', async (s
       assert.equal(sessions[0].durationSeconds, 1500);
       assert.equal(sessions[0].endTime, new Date(deadline).toISOString());
     });
+  }
+});
+
+test('concurrent daily reconciliation keeps independent missed and current occurrences through the end date', async () => {
+  const now = '2026-11-03T12:00:00Z';
+  const rule = { frequency: 'daily', missed: 'keep', endDate: '2026-11-02' } as const;
+  const seed = { ...sampleTask1, dueDate: '2026-10-31', categoryId: '', recurrenceSeriesId: 'series',
+    recurrence: rule, totalTrackedSeconds: 15, actualTime: 0.25 };
+  const env = createMockTransactionalEnvironment([seed]);
+  await Promise.all([1, 2].map(() => new TimerCoordinator(env.lock, env.db, env.notifications)
+    .mutateTasks((records) => planRecurringOccurrences(records, '2026-11-03', now))));
+  const tasks = [...env.tasksMap.values()].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  assert.deepEqual(tasks.map(({ dueDate }) => dueDate), ['2026-10-31', '2026-11-01', '2026-11-02']);
+  assert.equal(tasks[0].totalTrackedSeconds, 15);
+  assert.ok(tasks.slice(1).every((task) => !task.completed && !task.archived && task.totalTrackedSeconds === 0 && task.categoryId === ''));
+  assert.deepEqual(planRecurringOccurrences(tasks, '2026-11-03', now).additions, []);
+});
+
+test('skip archives only untouched missed occurrences and retains edited and tracked history', async () => {
+  const now = '2026-11-05T12:00:00Z';
+  const rule = { frequency: 'daily', missed: 'skip' } as const;
+  const seed = { ...sampleTask1, dueDate: '2026-11-01', recurrenceSeriesId: 'series', recurrence: rule };
+  const edited = { ...seed, id: 'edited', dueDate: '2026-11-02', updatedAt: '2026-11-02T09:00:00Z' };
+  const tracked = { ...seed, id: 'tracked', dueDate: '2026-11-03', totalTrackedSeconds: 10 };
+  const env = createMockTransactionalEnvironment([seed, edited, tracked]);
+  await new TimerCoordinator(env.lock, env.db, env.notifications)
+    .mutateTasks((records) => planRecurringOccurrences(records, '2026-11-05', now));
+  const tasks = [...env.tasksMap.values()];
+  assert.deepEqual(tasks.map((task) => [task.dueDate, Boolean(task.recurrenceSkipped), task.completed]),
+    [['2026-11-01', true, false], ['2026-11-02', false, false], ['2026-11-03', false, false], ['2026-11-05', false, false]]);
+  assert.equal(env.tasksMap.get('tracked')?.totalTrackedSeconds, 10);
+});
+
+test('priority selectors sort by level and Overview applies independent defaults and empty overrides', () => {
+  const priorities = ['Critical', 'Low', 'High', 'Medium'].map((name) =>
+    ({ id: name, name, color: 'red', level: ['Low', 'Medium', 'High', 'Critical'].indexOf(name) + 1 }));
+  const low = { ...sampleTask1, priorityId: 'Low' };
+  const high = { ...sampleTask2, priorityId: 'High' };
+  assert.deepEqual(orderPriorities(priorities).map(({ name }) => name), ['Low', 'Medium', 'High', 'Critical']);
+  assert.deepEqual(filterOverviewPriorities([low, high], 'upcoming-schedule', priorities), [high]);
+  assert.deepEqual(filterOverviewPriorities([low, high], 'overdue-tasks', priorities), [low, high]);
+  assert.deepEqual(filterOverviewPriorities([low, high], 'upcoming-schedule', priorities, { 'upcoming-schedule': [] }), []);
+});
+
+test('opting into missed occurrence handling respects existing legacy successor dates', () => {
+  const rule = { frequency: 'daily' } as const;
+  const selected = { ...sampleTask1, dueDate: '2026-12-03', recurrenceSeriesId: 'series',
+    recurrence: { ...rule, missed: 'keep' as const } };
+  const successor = { ...sampleTask2, dueDate: '2026-12-04', recurrenceSourceId: selected.id, recurrence: rule };
+  const plan = planRecurringOccurrences([selected, successor], '2026-12-05', '2026-12-05T10:00:00Z');
+  assert.deepEqual(plan.additions?.map(({ dueDate }) => dueDate), ['2026-12-05']);
+  assert.equal(plan.additions?.[0].recurrenceSeriesId, 'series');
+  assert.equal(plan.changes.length, 0);
+});
+
+test('optional schedule fields do not manufacture dates, times, or estimates', () => {
+  assert.deepEqual(taskScheduleFields(false, '2026-12-04', '09:45', ''), {
+    dueDate: '', dueTime: undefined, duration: undefined,
+  });
+  assert.deepEqual(taskScheduleFields(false, '', '', 4), { dueDate: '', dueTime: undefined, duration: 4 });
+  assert.deepEqual(taskScheduleFields(true, '2026-12-04', '', ''), {
+    dueDate: '2026-12-04', dueTime: undefined, duration: undefined,
+  });
+});
+
+test('large missed-date gaps remain bounded for both policies', () => {
+  for (const missed of ['keep', 'skip'] as const) {
+    const task = { ...sampleTask1, dueDate: '2026-01-01', recurrenceSeriesId: 'series',
+      recurrence: { frequency: 'daily', missed } as const };
+    const batch = planRecurringOccurrences([task], '2026-12-31', '2026-12-31T12:00:00Z');
+    assert.equal(batch.more, true);
+    assert.equal(batch.additions?.length, missed === 'keep' ? 128 : 0);
+    if (missed === 'skip') assert.equal(batch.changes[0].patch(task, null)?.recurrenceCursor, '2026-05-09');
   }
 });

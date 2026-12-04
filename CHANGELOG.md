@@ -5,6 +5,48 @@ All notable changes to the Daymark Organiser project will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0-beta.2] - 2026-12-04
+
+### Task management
+
+- Priority selectors and settings list Low, Medium, High, and Critical in that order.
+- Create unscheduled tasks in Quick Tasks or choose a specific date, daily schedule, or custom recurrence. Due times and estimated durations are optional.
+
+### Recurring tasks
+
+- Independent series definitions support editing **This occurrence only** or **This and future occurrences**, and ending a series after the selected occurrence.
+- Choose **Skip** or **Keep** for missed dates. Delete an occurrence and undo the deletion, or move its displayed date without changing its original series slot.
+- Completion, subtasks, and timer histories stay with each occurrence. Monthly recurrence clamps to the last day of short months and returns to the original anchor day in longer months.
+
+### Categories
+
+- New tasks default to **No category**. Create and select a custom category in the task editor, or rename, recolor, and delete categories in Settings.
+- Deleting a category or project preserves linked tasks and clears references from recurring series defaults.
+
+### Overview
+
+- Top Priorities and Upcoming Schedule show High and Critical tasks by default. Overdue Tasks shows all priorities by default.
+- Each of these widgets has its own priority filter. Widget layout and visibility settings are preserved. Filters affect only their widget displays.
+
+### UI and accessibility
+
+- The sidebar shows a compact **BETA** badge. The full version appears on hover or keyboard focus.
+- The task editor fits narrow screens, and recurrence controls support keyboard interaction and modal focus restoration.
+
+### Reliability and data integrity
+
+- IndexedDB v3 adds independent series and occurrence slots. Upgrades preserve existing task IDs and show a prompt if another connection blocks the upgrade.
+- Recurrence generation commits tasks, occurrence slots, and progress together in bounded batches. Workspace generation checks, cross-tab coordination, and stale edit and undo checks protect newer work.
+- JSON backup, import, and safety snapshots include recurrence metadata and accept older backup formats. The migration and recurrence workflows preserve task history, subtasks, timer sessions, and active timer and Focus associations. Workspace replacement settles outgoing timer work and clears the active timer and Focus state.
+- The automated suite covers 82 cases, including migration logic, backup validation, bounded generation, and transaction rollback.
+
+### Known beta limitations
+
+- Native migration used a representative v2 fixture held open in another tab. The deployed older bundle and an empty v2 upgrade were not exercised natively.
+- Competing recurrence writes were verified in an automated transaction harness. Native generation with Web Locks disabled and real foreground recovery after a missed cross-tab notification remain unverified. Prior synthetic focus recovery passed.
+- The editor was exercised at 320, 360, 390, 768, 1024, and 1440 px and smoke-tested in Light, Dark, AMOLED, and one custom theme. Comprehensive screen-reader and custom-theme contrast coverage, real midnight and daylight-saving transitions, physical device sleep, long-session profiling, and exhaustive browser and OS testing remain open.
+- Project and goal detail editing and a template application UI remain deferred.
+
 ## [0.3.0-beta.1]
 
 ### Added

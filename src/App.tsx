@@ -26,7 +26,7 @@ import { ArchiveView } from './views/ArchiveView';
 import { SettingsView } from './views/SettingsView';
 
 const AppContent: React.FC = () => {
-  const { currentView, setCurrentView, setSelectedDate, loading } = useOrganiser();
+  const { currentView, setCurrentView, setSelectedDate, loading, databaseNotice } = useOrganiser();
 
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isTaskModalOpen, setIsTaskModalOpen] = useState<boolean>(false);
@@ -114,7 +114,7 @@ const AppContent: React.FC = () => {
     setIsTaskModalOpen(true);
   };
 
-  if (loading) {
+  if (loading || databaseNotice) {
     return (
       <div
         style={{
@@ -129,7 +129,7 @@ const AppContent: React.FC = () => {
           fontWeight: 600,
         }}
       >
-        Loading your productivity hub...
+        <span role="status">{databaseNotice || 'Loading your productivity hub...'}</span>
       </div>
     );
   }

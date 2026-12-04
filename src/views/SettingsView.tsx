@@ -255,13 +255,12 @@ export const SettingsView: React.FC = () => {
 
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCatName.trim()) return;
-    await addCategory({
-      id: 'c-' + Date.now(),
+    const created = await addCategory({
+      id: crypto.randomUUID(),
       name: newCatName.trim(),
       color: newCatColor,
     });
-    setNewCatName('');
+    if (created) setNewCatName('');
   };
 
   return (
@@ -679,13 +678,19 @@ export const SettingsView: React.FC = () => {
               <input
                 type="color"
                 value={c.color}
+                aria-label={`Category colour: ${c.name}`}
                 onChange={(e) => updateCategory({ ...c, color: e.target.value })}
                 style={{ width: 32, height: 32, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
               />
               <input
                 type="text"
-                value={c.name}
-                onChange={(e) => updateCategory({ ...c, name: e.target.value })}
+                key={c.name}
+                aria-label={`Category name: ${c.name}`}
+                defaultValue={c.name}
+                onBlur={async (e) => {
+                  const input = e.currentTarget;
+                  if (input.value.trim() !== c.name && !await updateCategory({ ...c, name: input.value })) input.value = c.name;
+                }}
                 style={{ flex: 1, minWidth: 0 }}
               />
               <button aria-label={`Delete category ${c.name}`} onClick={() => deleteCategory(c.id)} className="btn-icon" style={{ color: '#ef4444' }}>
