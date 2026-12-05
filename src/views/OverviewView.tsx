@@ -1,5 +1,9 @@
+import { projectTaskCounts } from '../utils/projectProgress';
+import { milestoneProgress, upcomingMilestones } from '../utils/milestones';
+import { GOAL_METHODS } from '../utils/goalTracking';
+import { TodaysSchedule } from '../components/TodaysSchedule';
 import { filterOverviewPriorities, overviewPriorityLevels, priorityLevel } from '../utils/taskUtils';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
 import type { Task, OverviewWidgetConfig } from '../types';
 import { TaskItem } from '../components/TaskItem';
@@ -74,7 +78,10 @@ const ALL_OVERVIEW_WIDGETS: OverviewWidgetConfig[] = [
   { id: 'time-budget', visible: false, colSpan: 3, order: 19 },
   { id: 'inbox-widget', visible: false, colSpan: 3, order: 20 },
   { id: 'days-to-widget', visible: false, colSpan: 3, order: 21 },
+  { id: 'todays-schedule', visible: false, colSpan: 6, order: 22 },
 ];
+
+const goalNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 
 const DEFAULT_OVERVIEW_LAYOUT: OverviewWidgetConfig[] = ALL_OVERVIEW_WIDGETS;
 
@@ -100,14 +107,16 @@ const WIDGET_TITLES: Record<string, string> = {
   'time-budget': 'Time Budget',
   'inbox-widget': 'Quick Tasks',
   'days-to-widget': 'Days To',
+  'todays-schedule': "Today's Schedule",
 };
 
 export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
   const {
     tasks,
     priorities,
-    projects,
-    goals,
+    projects: workspaceProjects,
+    goals: workspaceGoals,
+    goalProgressById,
     notes,
     selectedDate,
     setSelectedDate,
@@ -118,6 +127,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
     settings,
     updateSettings,
   } = useOrganiser();
+  const projects = workspaceProjects.filter((project) => !project.archivedAt && project.status !== 'completed');
+  const goals = workspaceGoals.filter((goal) => !goal.archivedAt);
 
   const [isCustomizing, setIsCustomizing] = useState(false);
   const [showDismissConfirm, setShowDismissConfirm] = useState(false);
@@ -131,6 +142,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
   const [miniCalCurrentMonth, setMiniCalCurrentMonth] = useState<Date>(new Date());
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
+  const projectCounts = useMemo(() => new Map(workspaceProjects.map(({ id }) => [id, projectTaskCounts(tasks, id)])),
+    [tasks, workspaceProjects]);
 
   // Layout state resolution with graceful registry merging for newly registered widgets
   const userLayout = settings.overviewLayout || [];
@@ -592,19 +605,20 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
                   </p>
                 ) : (
                   projects.map((p) => {
-                    const pTasks = tasks.filter((t) => t.projectId === p.id && !t.archived);
-                    const pDone = pTasks.filter((t) => t.completed).length;
-                    const pct = pTasks.length > 0 ? Math.round((pDone / pTasks.length) * 100) : 0;
+                    const { completed: pDone, total, percent: pct } = projectCounts.get(p.id)!;
+                    const milestone = milestoneProgress(p.milestones);
+                    const next = upcomingMilestones(p.milestones, todayStr)[0];
                     return (
                       <div key={p.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--font-base)', fontWeight: 600 }}>
                           <span style={{ color: p.color }}>{p.name}</span>
                           <span>{pct}%</span>
                         </div>
-                        <div style={{ height: '8px', backgroundColor: 'var(--bg-tertiary)', borderRadius: 'var(--radius-full)', overflow: 'hidden' }}>
-                          <div style={{ height: '100%', width: `${pct}%`, backgroundColor: p.color }} />
+                        <progress className="overview-progress-bar" aria-label={`${p.name} task progress`} max={100} value={pct} style={{ accentColor: p.color }} />
+                        <div className="overview-progress-meta">{pDone} / {total} tasks
+                          {milestone.total > 0 && ` · ${milestone.completed} / ${milestone.total} milestones`}
                         </div>
-                        <div style={{ fontSize: 'var(--font-sm)', color: 'var(--text-muted)' }}>{pDone} / {pTasks.length} tasks</div>
+                        {next && <div className="overview-progress-meta">Next milestone: {next.title} · <time dateTime={next.deadline}>{next.deadline}</time></div>}
                       </div>
                     );
                   })
@@ -613,12 +627,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'center', paddingTop: '1rem', marginTop: '1rem', borderTop: '1px solid var(--border-color)' }}>
-              <span
+              <button type="button"
                 onClick={() => setCurrentView('projects')}
                 style={{ fontSize: 'var(--font-base)', color: 'var(--accent-primary)', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
               >
                 View all projects <ArrowRight size={16} />
-              </span>
+              </button>
             </div>
           </div>
         );
@@ -654,16 +668,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
                   </p>
                 ) : (
                   goals.map((g) => {
-                    const pct = Math.min(100, Math.round((g.currentCount / g.targetCount) * 100));
+                    const progress = goalProgressById.get(g.id)!;
+                    const pct = progress.percent;
                     return (
                       <div key={g.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--font-base)', fontWeight: 600 }}>
                           <span>{g.title}</span>
-                          <span>{g.currentCount} / {g.targetCount}</span>
+                          <span>{goalNumber.format(progress.value)} / {g.targetCount} {g.unit}</span>
                         </div>
-                        <div style={{ height: '7px', backgroundColor: 'var(--bg-tertiary)', borderRadius: 'var(--radius-full)', overflow: 'hidden' }}>
-                          <div style={{ height: '100%', width: `${pct}%`, backgroundColor: g.completed ? '#10b981' : '#f59e0b' }} />
+                        <div className="overview-progress-meta">{GOAL_METHODS[g.tracking?.method ?? 'manual']}
+                          {g.deadline && g.deadline >= todayStr && <> · Due <time dateTime={g.deadline}>{g.deadline}</time></>}
                         </div>
+                        <progress className="overview-progress-bar" aria-label={`${g.title} goal progress`} max={100}
+                          value={Math.min(100, pct)} style={{ accentColor: progress.remaining === 0 ? '#10b981' : '#f59e0b' }} />
                       </div>
                     );
                   })
@@ -672,12 +689,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'center', paddingTop: '1rem', marginTop: '1rem', borderTop: '1px solid var(--border-color)' }}>
-              <span
+              <button type="button"
                 onClick={() => setCurrentView('goals')}
                 style={{ fontSize: 'var(--font-base)', color: 'var(--accent-primary)', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
               >
                 View all goals <ArrowRight size={16} />
-              </span>
+              </button>
             </div>
           </div>
         );
@@ -1055,16 +1072,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
                   {goals.slice(0, 3).map((g) => {
-                    const pct = Math.min(100, Math.round((g.currentCount / g.targetCount) * 100));
+                    const progress = goalProgressById.get(g.id)!;
+                    const pct = progress.percent;
                     return (
                       <div key={g.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--font-sm)', fontWeight: 600 }}>
                           <span style={{ color: 'var(--text-primary)' }}>{g.title}</span>
                           <span style={{ color: 'var(--text-secondary)' }}>{pct}%</span>
                         </div>
-                        <div style={{ height: '6px', backgroundColor: 'var(--bg-tertiary)', borderRadius: 'var(--radius-full)', overflow: 'hidden' }}>
-                          <div style={{ height: '100%', width: `${pct}%`, backgroundColor: g.completed ? '#10b981' : '#f59e0b' }} />
-                        </div>
+                        <div className="overview-progress-meta">{GOAL_METHODS[g.tracking?.method ?? 'manual']} · {goalNumber.format(progress.value)} / {g.targetCount} {g.unit}</div>
+                        <progress className="overview-progress-bar" aria-label={`${g.title} goal progress`} max={100}
+                          value={Math.min(100, pct)} style={{ accentColor: progress.remaining === 0 ? '#10b981' : '#f59e0b' }} />
                       </div>
                     );
                   })}
@@ -1073,12 +1091,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'center', paddingTop: '0.75rem', marginTop: '0.75rem', borderTop: '1px solid var(--border-color)' }}>
-              <span
+              <button type="button"
                 onClick={() => setCurrentView('goals')}
                 style={{ fontSize: 'var(--font-sm)', color: 'var(--accent-primary)', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
               >
                 Open Goals view <ArrowRight size={14} />
-              </span>
+              </button>
             </div>
           </div>
         );
@@ -1414,6 +1432,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
         );
       }
 
+      case 'todays-schedule':
+        return <TodaysSchedule />;
       case 'days-to-widget':
         return <DaysToWidget />;
 
@@ -1561,7 +1581,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
       )}
 
       {/* Dynamic Responsive Widget Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: '1.5rem' }}>
+      <div className="overview-widget-grid">
         {visibleWidgets.map((widget) => {
           const isDragging = draggedWidgetId === widget.id;
           const isDragOver = dragOverWidgetId === widget.id && !isDragging;

@@ -37,6 +37,7 @@ export interface Subtask {
 }
 
 export interface TimerSession {
+  blockId?: string;
   id: string;
   startTime: string; // ISO 8601 string
   endTime?: string; // ISO 8601 string
@@ -44,6 +45,7 @@ export interface TimerSession {
 }
 
 export interface ActiveTimerState {
+  blockId?: string;
   taskId: string;
   startTime: string; // ISO 8601 string of current running segment
   isRunning: boolean;
@@ -77,6 +79,7 @@ export interface Task {
   subtasks: Subtask[];
   notes?: string;
   projectId?: string;
+  projectDetachToken?: string;
   isTopPriority?: boolean;
   isOnboarding?: boolean;
   archived?: boolean;
@@ -99,7 +102,30 @@ export interface Category {
   icon?: string;
 }
 
+export type ProjectStatus = 'not-started' | 'in-progress' | 'on-hold' | 'completed';
+export type GoalStatus = 'active' | 'on-hold' | 'completed';
+
+export interface MilestoneFields {
+  title: string;
+  description?: string;
+  deadline?: string;
+}
+
+export interface Milestone extends MilestoneFields {
+  id: string;
+  order: number;
+  completed: boolean;
+  completedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Project {
+  milestones?: Milestone[];
+  startDate?: string;
+  status?: ProjectStatus;
+  archivedAt?: string;
+  revision?: string;
   id: string;
   name: string;
   description?: string;
@@ -109,18 +135,67 @@ export interface Project {
   createdAt: string;
 }
 
-export interface Goal {
+export type GoalMethod = 'manual' | 'task-count' | 'completion-percent' | 'tracked-time' | 'milestone-count';
+
+export interface GoalConfiguration {
+  type: 'daily' | 'weekly' | 'monthly' | 'long-term';
+  tracking?: { method: GoalMethod };
+  targetCount: number;
+  unit: string;
+  startDate?: string;
+  deadline?: string;
+  weekStart?: UserSettings['startOfWeek'];
+}
+
+export interface GoalAssociations {
+  taskIds: string[];
+  projectIds: string[];
+  series: { id: string; from: string }[];
+  excludedTaskIds: string[];
+}
+
+export interface GoalPeriod {
+  id: string;
+  start: number | null;
+  end: number | null;
+  localStart: string | null;
+  localEnd: string | null;
+  zone: string;
+  weekStart: UserSettings['startOfWeek'];
+  closed?: boolean;
+  floor?: number;
+}
+
+export interface GoalSummary {
+  period: GoalPeriod;
+  configuration: GoalConfiguration;
+  value: number;
+  achieved: boolean;
+  eligible?: number;
+  completed?: number;
+  reason: 'period-end' | 'configuration-change';
+}
+
+export interface Goal extends GoalConfiguration {
+  milestones?: Milestone[];
+  description?: string;
+  status?: GoalStatus;
+  archivedAt?: string;
+  revision?: string;
   id: string;
   title: string;
-  type: 'daily' | 'weekly' | 'monthly';
-  targetCount: number;
   currentCount: number;
-  unit: string;
   periodStart: string;
   completed?: boolean;
+  associations?: GoalAssociations;
+  period?: GoalPeriod;
+  pending?: { effectiveAt: number; configuration: GoalConfiguration };
+  history?: GoalSummary[];
+  linkUndo?: { taskId: string; token: string; direct: boolean; excluded: boolean; expiresAt: number }[];
 }
 
 export interface Note {
+  projectDetachToken?: string;
   id: string;
   title: string;
   content: string;
@@ -177,6 +252,9 @@ export interface DaysToEvent {
 }
 
 export interface UserSettings {
+  dayViewMode?: 'list' | 'timeline';
+  weeklyAvailability?: WeeklyAvailability;
+  timelineHours?: MinuteInterval;
   overviewPriorities?: Partial<Record<string, number[]>>;
   theme: 'light' | 'dark' | 'amoled' | 'system' | string; // supports custom theme IDs
   accentColor: string;
@@ -237,3 +315,33 @@ export interface OccurrenceSlot {
   deleted?: string;
   missed?: RecurrenceRule['missed'];
 }
+export type TimeBlockType = 'task' | 'activity' | 'break' | 'personal';
+
+export interface TimeBlockDraft {
+  type: TimeBlockType;
+  taskId?: string;
+  localDate: string;
+  startMinute: number;
+  endMinute: number;
+  title?: string;
+  notes?: string;
+}
+
+export interface TimeBlock extends TimeBlockDraft {
+  id: string;
+  revision: string;
+  createdAt: string;
+  updatedAt: string;
+  detachedFrom?: string;
+  detachment?: string;
+  detachedTitleOverride?: string;
+  deleted?: string;
+}
+
+export interface MinuteInterval {
+  startMinute: number;
+  endMinute: number;
+}
+
+export type Weekday = '0' | '1' | '2' | '3' | '4' | '5' | '6';
+export type WeeklyAvailability = Partial<Record<Weekday, MinuteInterval[] | null>>;

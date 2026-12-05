@@ -1,209 +1,111 @@
-import React, { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { FolderKanban, Plus } from 'lucide-react';
 import { useOrganiser } from '../context/useOrganiser';
-import type { Task } from '../types';
+import type { Project, Task } from '../types';
 import { TaskItem } from '../components/TaskItem';
-import { FolderKanban, Plus, Trash2 } from 'lucide-react';
+import { ProjectEditor } from '../components/ProjectGoalEditor';
+import { PROJECT_STATUSES } from '../utils/projectGoals';
+import { projectProgress } from '../utils/projectProgress';
+import { upcomingMilestones } from '../utils/milestones';
+import { MilestonePanel } from '../components/MilestonePanel';
+import { formatDurationSeconds } from '../utils/timerUtils';
+import { format } from 'date-fns';
 
-interface ProjectsViewProps {
-  onEditTask: (task: Task) => void;
-}
+const duration = (seconds: number) => formatDurationSeconds(Math.round(seconds));
 
-export const ProjectsView: React.FC<ProjectsViewProps> = ({ onEditTask }) => {
-  const { projects, tasks, addProject, deleteProject } = useOrganiser();
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(projects[0]?.id || null);
+export function ProjectsView({ onEditTask }: { onEditTask: (task: Task) => void }) {
+  const { projects, tasks, timeBlocks, workspaceGeneration, addProject, updateProject, archiveProject, deleteProject } = useOrganiser();
+  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
+  const [editor, setEditor] = useState<{ generation: string; project?: Project }>();
+  const [error, setError] = useState('');
+  const visible = projects.filter((project) => showArchived || !project.archivedAt);
+  const project = visible.find(({ id }) => id === selectedProjectId) ?? visible[0];
+  const progress = useMemo(() => project ? projectProgress(project, tasks, timeBlocks) : undefined, [project, tasks, timeBlocks]);
+  const upcoming = project ? upcomingMilestones(project.milestones, format(new Date(), 'yyyy-MM-dd')) : [];
 
-  const [newProjName, setNewProjName] = useState('');
-  const [newProjDesc, setNewProjDesc] = useState('');
-  const [showAddForm, setShowAddForm] = useState(false);
-
-  const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
-
-  const projectTasks = activeProject
-    ? tasks.filter((t) => !t.archived && t.projectId === activeProject.id)
-    : [];
-
-  const completedCount = projectTasks.filter((t) => t.completed).length;
-  const totalCount = projectTasks.length;
-  const percent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
-
-  const handleCreateProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProjName.trim()) return;
-
-    const created = await addProject({
-      name: newProjName.trim(),
-      description: newProjDesc.trim(),
-      color: '#6366f1',
-    });
-
-    setSelectedProjectId(created.id);
-    setNewProjName('');
-    setNewProjDesc('');
-    setShowAddForm(false);
-  };
+  async function run(operation: () => Promise<void>) {
+    setError('');
+    try { await operation(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not update the project.'); }
+  }
 
   return (
-    <div className="projects-layout" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1.5rem' }}>
-      <div
-        style={{
-          backgroundColor: 'var(--bg-card)',
-          borderRadius: 'var(--radius-lg)',
-          border: '1px solid var(--border-color)',
-          padding: '1rem',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.75rem',
-          height: 'fit-content',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <h3 style={{ fontSize: '1rem', fontWeight: 700 }}>Projects</h3>
-          <button
-            onClick={() => setShowAddForm(!showAddForm)}
-            className="btn-icon"
-            style={{ width: 28, height: 28 }}
-            title="New Project"
-          >
-            <Plus size={16} />
+    <div className="management-grid">
+      <section className="management-card">
+        <div className="management-heading">
+          <h2>Projects</h2>
+          <button className="btn btn-primary" onClick={() => setEditor({ generation: workspaceGeneration })}>
+            <Plus size={16} /> New project
           </button>
         </div>
-
-        {showAddForm && (
-          <form
-            onSubmit={handleCreateProject}
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.5rem',
-              background: 'var(--bg-tertiary)',
-              padding: '0.75rem',
-              borderRadius: 'var(--radius-md)',
-            }}
-          >
-            <input
-              type="text"
-              placeholder="Project Name"
-              value={newProjName}
-              onChange={(e) => setNewProjName(e.target.value)}
-              required
-            />
-            <input
-              type="text"
-              placeholder="Description"
-              value={newProjDesc}
-              onChange={(e) => setNewProjDesc(e.target.value)}
-            />
-            <button type="submit" className="btn btn-primary" style={{ padding: '0.35rem 0.6rem', fontSize: '0.8rem' }}>
-              Save Project
-            </button>
-          </form>
-        )}
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-          {projects.map((p) => {
-            const isSelected = p.id === selectedProjectId;
-            const pTasks = tasks.filter((t) => !t.archived && t.projectId === p.id);
-            return (
-              <button
-                key={p.id}
-                onClick={() => setSelectedProjectId(p.id)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.6rem',
-                  padding: '0.6rem 0.75rem',
-                  borderRadius: 'var(--radius-md)',
-                  backgroundColor: isSelected ? 'var(--accent-light)' : 'transparent',
-                  color: isSelected ? 'var(--accent-primary)' : 'var(--text-primary)',
-                  fontWeight: isSelected ? 600 : 500,
-                  fontSize: '0.9rem',
-                  textAlign: 'left',
-                }}
-              >
-                <FolderKanban size={16} style={{ color: p.color }} />
-                <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {p.name}
-                </span>
-                <span className="nav-badge">{pTasks.length}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div>
-        {activeProject ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            <div
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                padding: '1.5rem',
-                borderRadius: 'var(--radius-lg)',
-                border: '1px solid var(--border-color)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-              }}
-            >
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                  <FolderKanban size={24} style={{ color: activeProject.color }} />
-                  <h2 style={{ fontSize: '1.4rem', fontWeight: 700 }}>{activeProject.name}</h2>
-                </div>
-                {activeProject.description && (
-                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginTop: '0.4rem' }}>
-                    {activeProject.description}
-                  </p>
-                )}
-
-                <div style={{ marginTop: '1rem', width: '100%', maxWidth: '300px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.25rem' }}>
-                    <span>Progress</span>
-                    <span>{percent}%</span>
-                  </div>
-                  <div style={{ height: '6px', backgroundColor: 'var(--bg-tertiary)', borderRadius: 'var(--radius-full)', overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${percent}%`, backgroundColor: activeProject.color }} />
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={() => deleteProject(activeProject.id)}
-                className="btn-icon"
-                style={{ color: '#ef4444' }}
-                title="Delete project"
-              >
-                <Trash2 size={18} />
-              </button>
+        <label className="management-check"><input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} /> Show archived projects</label>
+        {visible.map((entry) => (
+          <button className="btn btn-secondary management-project" key={entry.id} aria-pressed={entry.id === project?.id}
+            onClick={() => setSelectedProjectId(entry.id)}>
+            <FolderKanban size={16} style={{ color: entry.color }} />
+            <span>{entry.name}{entry.archivedAt ? ' (archived)' : ''}</span>
+          </button>
+        ))}
+      </section>
+      <div className="management-stack project-details">
+        {error && <p role="alert">{error}</p>}
+        {project && progress ? <>
+          <section className="management-card">
+            <h2>{project.name}</h2>
+            <p className="management-meta">{PROJECT_STATUSES[project.status ?? 'not-started']}{project.archivedAt ? ' · Archived' : ''}</p>
+            {project.description && <p>{project.description}</p>}
+            {project.notes && <p>{project.notes}</p>}
+            {project.startDate && <p>Starts <time dateTime={project.startDate}>{project.startDate}</time></p>}
+            {project.deadline && <p>Due <time dateTime={project.deadline}>{project.deadline}</time></p>}
+            <p className="management-meta">Current project membership</p>
+            <label className="management-progress">Task progress {progress.completed}/{progress.total} ({progress.percent}%)
+              <progress max="100" value={progress.percent} style={{ accentColor: project.color }} />
+            </label>
+            <p>{progress.remaining} tasks remaining</p>
+            {progress.tasks.length > 0 && <details className="milestone-panel">
+              <summary>Effort and tracked time</summary>
+              <dl className="project-metrics">
+                <div><dt>Estimated effort</dt><dd>{progress.total === progress.unknownEstimates && progress.total > 0 ? 'None entered' : duration(progress.estimatedSeconds)}{progress.unknownEstimates > 0 && ` · ${progress.unknownEstimates} without estimates`}</dd></div>
+                <div><dt>Remaining estimated effort</dt><dd>{progress.remaining === progress.unknownRemainingEstimates && progress.remaining > 0 ? 'None entered' : duration(progress.remainingEstimatedSeconds)}{progress.unknownRemainingEstimates > 0 && ` · ${progress.unknownRemainingEstimates} remaining without estimates`}</dd></div>
+                <div><dt>Planned working time</dt><dd>{duration(progress.plannedSeconds)}</dd></div>
+                <div><dt>Actual recorded time</dt><dd>{duration(progress.actualSeconds)}</dd></div>
+                <div><dt>Undated tracked time</dt><dd>{duration(progress.undatedSeconds)}</dd></div>
+              </dl>
+            </details>}
+            {upcoming.length > 0 && <div>
+              <h3>Upcoming milestone deadlines</h3>
+              <ul className="milestone-deadlines">{upcoming.slice(0, 3).map(({ id, title, deadline }) =>
+                <li key={id}>{title} · <time dateTime={deadline}>{deadline}</time></li>)}</ul>
+            </div>}
+            <div className="management-actions">
+              <button className="btn btn-secondary" onClick={() => setEditor({ generation: workspaceGeneration, project })}>Edit project</button>
+              <button className="btn btn-secondary" onClick={() => {
+                if (project.archivedAt || window.confirm(`Archive “${project.name}”? Linked tasks and history will be kept.`)) {
+                  void run(() => archiveProject(project, !project.archivedAt));
+                }
+              }}>{project.archivedAt ? 'Restore project' : 'Archive project'}</button>
+              <button className="btn btn-secondary" onClick={() => {
+                if (window.confirm(`Delete “${project.name}”? Tasks and notes will be kept and unlinked from this project.`)) {
+                  void run(() => deleteProject(project));
+                }
+              }}>Delete project</button>
             </div>
-
-            <div>
-              <h3 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
-                Project Tasks ({completedCount}/{totalCount})
-              </h3>
-              {projectTasks.length === 0 ? (
-                <div
-                  style={{
-                    textAlign: 'center',
-                    padding: '2.5rem 1rem',
-                    backgroundColor: 'var(--bg-card)',
-                    borderRadius: 'var(--radius-lg)',
-                    border: '1px dashed var(--border-color)',
-                  }}
-                >
-                  <p style={{ color: 'var(--text-muted)' }}>No tasks linked to this project yet.</p>
-                </div>
-              ) : (
-                projectTasks.map((task) => <TaskItem key={task.id} task={task} onEdit={onEditTask} showDate />)
-              )}
-            </div>
-          </div>
-        ) : (
-          <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
-            Select or create a project.
-          </div>
-        )}
+            <MilestonePanel key={workspaceGeneration + project.id} kind="project" owner={project} />
+          </section>
+          <section className="management-stack project-task-list">
+            <h3>Project Tasks ({progress.completed}/{progress.total})</h3>
+            {progress.tasks.length === 0 && <p className="management-meta">No tasks linked to this project yet.</p>}
+            {progress.tasks.map((task) => <TaskItem key={task.id} task={task} onEdit={onEditTask} showDate />)}
+          </section>
+        </> : <p className="management-meta">Select or create a project.</p>}
       </div>
+      {editor?.generation === workspaceGeneration && (
+        <ProjectEditor project={editor.project} onClose={() => setEditor(undefined)} onSave={async (fields) => {
+          if (editor.project) await updateProject({ ...editor.project, ...fields });
+          else setSelectedProjectId((await addProject(fields)).id);
+        }} />
+      )}
     </div>
   );
-};
+}

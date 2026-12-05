@@ -29,6 +29,7 @@ export function parseActiveTimerState(rawJson: string | null): ActiveTimerState 
       if (typeof parsed.sessionId === 'string' && parsed.sessionId.trim().length > 0) {
         state.sessionId = parsed.sessionId;
       }
+      if (typeof parsed.blockId === 'string' && parsed.blockId.trim()) state.blockId = parsed.blockId;
       return state;
     }
   } catch {
@@ -88,6 +89,7 @@ export function createFinalizedSession(
   const sessionId = timerSegmentId(activeSegment);
   return {
     id: sessionId,
+    ...(activeSegment.blockId ? { blockId: activeSegment.blockId } : {}),
     startTime: activeSegment.startTime,
     endTime: nowIso,
     durationSeconds: elapsed,
@@ -179,4 +181,10 @@ export async function applyLatestSnapshot<T>(
   const version = ++requests.version;
   const snapshot = await read();
   if (version === requests.version) apply(snapshot);
+}
+
+/** Finalize through the supplied effective clock while preserving segment idempotency. */
+export function settleTaskSegment(task: Task, state: ActiveTimerState, now: number): Task {
+  const session = createFinalizedSession(state, now);
+  return session && !task.timerSessions?.some(({ id }) => id === session.id) ? applySessionToTask(task, session) : task;
 }

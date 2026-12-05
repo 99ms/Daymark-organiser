@@ -3,6 +3,7 @@ import { useOrganiser } from '../context/useOrganiser';
 import type { Task } from '../types';
 import { TaskItem } from '../components/TaskItem';
 import { format, parseISO, addDays, subDays } from 'date-fns';
+import { DayTimeline } from './DayTimeline';
 import { QuickAddBar } from '../components/QuickAddBar';
 import { ChevronLeft, ChevronRight, CheckCircle2 } from 'lucide-react';
 
@@ -11,8 +12,9 @@ interface DayViewProps {
 }
 
 export const DayView: React.FC<DayViewProps> = ({ onEditTask }) => {
-  const { selectedDate, setSelectedDate, tasks, searchQuery, selectedCategoryId, setSelectedCategoryId, categories } = useOrganiser();
+  const { selectedDate, setSelectedDate, tasks, searchQuery, selectedCategoryId, setSelectedCategoryId, categories, settings, updateSettings, workspaceGeneration } = useOrganiser();
 
+  const mode = settings.dayViewMode ?? 'list';
   const currentObj = parseISO(selectedDate);
   const formattedDayStr = format(currentObj, 'EEEE, MMMM d, yyyy');
 
@@ -65,6 +67,16 @@ export const DayView: React.FC<DayViewProps> = ({ onEditTask }) => {
         </div>
       </div>
 
+      <div className="planner-row">
+        <label>Day View mode
+          <select aria-label="Day View mode" value={mode} onChange={(event) => void updateSettings({ dayViewMode: event.target.value as 'list' | 'timeline' })}>
+            <option value="list">List</option>
+            <option value="timeline">Timeline</option>
+          </select>
+        </label>
+        <button type="button" className="btn btn-secondary" onClick={() => setSelectedDate(format(new Date(), 'yyyy-MM-dd'))}>Return to today</button>
+      </div>
+      {mode === 'timeline' ? <DayTimeline key={workspaceGeneration} onEditTask={onEditTask} /> : <>
       <label>Category
         <select value={selectedCategoryId ?? '__all__'} onChange={(event) =>
           setSelectedCategoryId(event.target.value === '__all__' ? null : event.target.value)}>
@@ -115,6 +127,7 @@ export const DayView: React.FC<DayViewProps> = ({ onEditTask }) => {
           regularTasks.map((task) => <TaskItem key={task.id} task={task} onEdit={onEditTask} />)
         )}
       </section>
+      </>}
     </div>
   );
 };

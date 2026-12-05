@@ -1,3 +1,8 @@
+import { validateGoal, validateProject } from '../utils/projectGoals.ts';
+import type { Goal, Project, RecurringSeries } from '../types/index.ts';
+import { validateAvailability, validateInterval } from '../utils/plannerSchedule.ts';
+import type { TimeBlock } from '../types/index.ts';
+import { validateTimeBlock } from '../utils/timeBlocks.ts';
 import { migrateSeries, slotId } from '../utils/recurringSeries.ts';
 import { isCalendarDate } from '../utils/taskUtils.ts';
 import type { Task, TimerSession } from '../types';
@@ -63,6 +68,9 @@ const nonnegative = (value: unknown): value is number =>
 
 function normalizeTask(item: RecordData, now: string): Task {
   const sessions = records(item.timerSessions, 'Timer sessions', true).map((session) => {
+    if (session.blockId !== undefined && (typeof session.blockId !== 'string' || !session.blockId.trim())) {
+      throw new Error('A timer session has invalid block attribution.');
+    }
     const { startTime, endTime, durationSeconds } = session;
     if (!validDate(startTime) || (endTime !== undefined &&
       (!validDate(endTime) || Date.parse(endTime) < Date.parse(startTime))) || !nonnegative(durationSeconds)) {
@@ -77,7 +85,7 @@ function normalizeTask(item: RecordData, now: string): Task {
   const subtasks = records(item.subtasks, 'Subtasks', true).map((subtask) => ({
     ...fields(subtask, 'Subtask', ['title']), completed: Boolean(subtask.completed),
   }));
-  const { timerResetId: _reset, ...task } = item;
+  const { timerResetId: _reset, projectDetachToken: _projectUndo, ...task } = item;
   const completed = Boolean(task.completed);
   if (task.tags !== undefined && (!Array.isArray(task.tags) || task.tags.some((tag) => typeof tag !== 'string'))) {
     throw new Error('Task tags must be an array of text values.');
@@ -104,7 +112,7 @@ function normalizeTask(item: RecordData, now: string): Task {
     tags: task.tags ?? [],
     createdAt: validDate(task.createdAt) ? task.createdAt : now,
     updatedAt: validDate(task.updatedAt) ? task.updatedAt : now,
-    completed, completedAt: completed ? [task.completedAt, task.updatedAt, task.createdAt].find(validDate) ?? now : undefined,
+    completed, completedAt: completed && validDate(task.completedAt) ? task.completedAt : undefined,
     archived: Boolean(task.archived),
     duration: nonnegative(task.duration) ? task.duration : undefined,
     timerSessions: sessions,
@@ -156,20 +164,64 @@ export function normalizeWorkspace(value: unknown): WorkspaceData {
     settings.daysToEvent = { ...event, targetDate: backupDate(event.targetDate, '').slice(0, 10) };
   }
   const tasks = records(source.tasks, 'Tasks', true).map((item) => normalizeTask(item, now));
+  const sessionOwners = new Map<string, boolean>();
+  for (const task of tasks) {
+    for (const session of task.timerSessions ?? []) {
+      const attributed = Boolean(session.blockId);
+      if (sessionOwners.has(session.id) && (attributed || sessionOwners.get(session.id))) {
+        throw new Error('An attributed timer session is recorded on more than one task.');
+      }
+      sessionOwners.set(session.id, attributed);
+    }
+  }
   const migration = source.series === undefined && source.slots === undefined ? migrateSeries(tasks) : undefined;
   const { series, slots } = migration ?? validateRecurrence(source, tasks, now);
   const linked = new Map(migration?.links.map((task) => [task.id, task]));
+  if (settings.weeklyAvailability !== undefined) validateAvailability(settings.weeklyAvailability);
+  if (settings.timelineHours !== undefined) validateInterval(settings.timelineHours);
+  if (settings.dayViewMode !== undefined && settings.dayViewMode !== 'list' && settings.dayViewMode !== 'timeline') {
+    throw new Error('Invalid Day View mode.');
+  }
+  const taskIds = new Set(tasks.map((task) => task.id));
+  const projects = records(source.projects, 'Projects');
+  const projectIds = new Set(projects.map(({ id }) => id));
+  const definitions = new Map((series as RecurringSeries[]).map((entry) => [entry.id, entry]));
+  const nominalSlots = new Set(slots.map(({ id }) => id));
+
+  const timeBlocks = records(source.timeBlocks, 'Time blocks').map((item) => {
+    if (typeof item.revision !== 'string' || !item.revision.trim() || !validDate(item.createdAt) ||
+      !validDate(item.updatedAt) || item.deleted !== undefined ||
+      (item.detachedFrom !== undefined && (typeof item.detachedFrom !== 'string' || !item.detachedFrom.trim() || item.taskId !== undefined))) {
+      throw new Error('Invalid time block revision or history.');
+    }
+    const { detachment: _undo, detachedTitleOverride: _override, ...block } = item;
+    validateTimeBlock(block as unknown as TimeBlock, (id) => taskIds.has(id), false);
+    return block as unknown as TimeBlock;
+  });
   return {
-    tasks: tasks.map((task) => linked.get(task.id) ?? task), series, slots,
+    tasks: tasks.map((task) => linked.get(task.id) ?? task), series, slots, timeBlocks,
     priorities: records(source.priorities, 'Priorities').map((item) => fields(item, 'Priority', ['name', 'color'], ['level'])),
     categories: records(source.categories, 'Categories').map((item) => fields(item, 'Category', ['name', 'color'])),
-    projects: records(source.projects, 'Projects').map((item) => ({
-      createdAt: now, ...optionalText(fields(item, 'Project', ['name', 'color']), 'Project', ['description', 'deadline', 'notes', 'createdAt']),
-    })),
-    goals: records(source.goals, 'Goals').map((item) => ({
-      periodStart: '', unit: '', ...optionalText(fields(item, 'Goal', ['title', 'type'], ['targetCount', 'currentCount']), 'Goal', ['periodStart', 'unit']),
-    })),
-    notes: records(source.notes, 'Notes').map((item) => ({
+    projects: projects.map((item) => {
+      const project = { createdAt: now, ...optionalText(item, 'Project', ['createdAt']) } as unknown as Project;
+      if (project.deadline === '') delete project.deadline;
+      validateProject(project);
+      return project;
+    }),
+    goals: records(source.goals, 'Goals').map(({ linkUndo: _undo, ...item }) => {
+      const goal = { periodStart: '', unit: '', ...item } as unknown as Goal;
+      validateGoal(goal);
+      if (goal.associations) {
+        const links = goal.associations;
+        if ([...links.taskIds, ...links.excludedTaskIds].some((id) => !taskIds.has(id)) ||
+          links.projectIds.some((id) => !projectIds.has(id)) || links.series.some((link) => {
+            const definition = definitions.get(link.id);
+            return !definition || link.from < definition.revisions[0].from || !nominalSlots.has(slotId(link.id, link.from));
+          })) throw new Error('A goal references a missing task, project or series.');
+      }
+      return goal;
+    }),
+    notes: records(source.notes, 'Notes').map(({ projectDetachToken: _projectUndo, ...item }) => ({
       ...optionalText(fields(item, 'Note', ['title', 'content']), 'Note',
         ['categoryId', 'projectId', 'taskId', 'createdAt', 'updatedAt']),
       createdAt: backupDate(item.createdAt, now), updatedAt: backupDate(item.updatedAt, now),

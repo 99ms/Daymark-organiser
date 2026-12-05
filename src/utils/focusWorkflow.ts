@@ -6,6 +6,7 @@ export type FocusPhase = 'work' | 'break';
 export interface FocusWorkflow {
   revision: string;
   taskId: string | null;
+  blockId?: string;
   phase: FocusPhase;
   status: 'ready' | 'running' | 'paused';
   remainingMs: number;
@@ -15,9 +16,10 @@ export interface FocusWorkflow {
 }
 
 export type FocusCommand =
-  | { type: 'select'; taskId: string | null }
+  | { type: 'select'; taskId: string | null; blockId?: string; blockRevision?: string }
   | { type: 'preset'; phase: FocusPhase }
-  | { type: 'start' | 'pause' | 'stop' | 'reset' };
+  | { type: 'start'; expectedTimer?: ActiveTimerState | null; confirmAttribution?: boolean }
+  | { type: 'pause' | 'stop' | 'reset' };
 
 export const FOCUS_DURATION = { work: 25 * 60_000, break: 5 * 60_000 };
 

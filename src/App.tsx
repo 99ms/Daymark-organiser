@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { Component, Suspense, lazy, useState, useEffect } from 'react';
 import { OrganiserProvider } from './context/OrganiserContext';
 import { useOrganiser } from './context/useOrganiser';
 import { Sidebar } from './components/Sidebar';
@@ -12,18 +12,38 @@ import { format } from 'date-fns';
 
 // View Imports
 import { OverviewView } from './views/OverviewView';
-import { DayView } from './views/DayView';
 import { WeekView } from './views/WeekView';
 import { MonthView } from './views/MonthView';
 import { UpcomingView } from './views/UpcomingView';
 import { InboxView } from './views/InboxView';
-import { ProjectsView } from './views/ProjectsView';
-import { GoalsView } from './views/GoalsView';
 import { NotesView } from './views/NotesView';
-import { StatsView } from './views/StatsView';
 import { FocusView } from './views/FocusView';
 import { ArchiveView } from './views/ArchiveView';
-import { SettingsView } from './views/SettingsView';
+
+const DayView = lazy(() => import('./views/DayView').then(({ DayView }) => ({ default: DayView })));
+const ProjectsView = lazy(() => import('./views/ProjectsView').then(({ ProjectsView }) => ({ default: ProjectsView })));
+const GoalsView = lazy(() => import('./views/GoalsView').then(({ GoalsView }) => ({ default: GoalsView })));
+const StatsView = lazy(() => import('./views/StatsView').then(({ StatsView }) => ({ default: StatsView })));
+const SettingsView = lazy(() => import('./views/SettingsView').then(({ SettingsView }) => ({ default: SettingsView })));
+
+class ViewBoundary extends Component<{ children: React.ReactNode; onLeave: () => void }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <section className="view-feedback">
+      <p role="alert">Daymark could not open this view.</p>
+      <div className="management-actions">
+        <button type="button" className="btn btn-secondary" onClick={this.props.onLeave}>Back to Overview</button>
+        <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>Reload Daymark</button>
+      </div>
+    </section>;
+  }
+}
 
 const AppContent: React.FC = () => {
   const { currentView, setCurrentView, setSelectedDate, loading, databaseNotice } = useOrganiser();
@@ -37,7 +57,7 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // If a modal is open, let the modal trap handle focus/escape and prevent background navigation shortcuts
-      if (isTaskModalOpen || isShortcutsOpen) {
+      if (isTaskModalOpen || isShortcutsOpen || document.querySelector('[role="dialog"][aria-modal="true"]')) {
         if (e.key === 'Escape') {
           setIsTaskModalOpen(false);
           setIsShortcutsOpen(false);
@@ -143,25 +163,29 @@ const AppContent: React.FC = () => {
         <GlobalTimerIndicator />
 
         <main className="main-content">
-          {currentView === 'overview' && <OverviewView onEditTask={handleEditTask} />}
-          {currentView === 'today' && <DayView onEditTask={handleEditTask} />}
-          {currentView === 'day' && <DayView onEditTask={handleEditTask} />}
-          {currentView === 'week' && (
-            <WeekView
-              onEditTask={handleEditTask}
-              onOpenNewTaskModalForDate={(d) => handleOpenNewTask(d)}
-            />
-          )}
-          {currentView === 'month' && <MonthView />}
-          {currentView === 'upcoming' && <UpcomingView onEditTask={handleEditTask} />}
-          {currentView === 'inbox' && <InboxView onEditTask={handleEditTask} />}
-          {currentView === 'projects' && <ProjectsView onEditTask={handleEditTask} />}
-          {currentView === 'goals' && <GoalsView />}
-          {currentView === 'notes' && <NotesView />}
-          {currentView === 'stats' && <StatsView />}
-          {currentView === 'focus' && <FocusView />}
-          {currentView === 'archive' && <ArchiveView onEditTask={handleEditTask} />}
-          {currentView === 'settings' && <SettingsView />}
+          <ViewBoundary key={currentView} onLeave={() => setCurrentView('overview')}>
+            <Suspense fallback={<p className="view-feedback" role="status">Loading view…</p>}>
+              {currentView === 'overview' && <OverviewView onEditTask={handleEditTask} />}
+              {currentView === 'today' && <DayView onEditTask={handleEditTask} />}
+              {currentView === 'day' && <DayView onEditTask={handleEditTask} />}
+              {currentView === 'week' && (
+                <WeekView
+                  onEditTask={handleEditTask}
+                  onOpenNewTaskModalForDate={(d) => handleOpenNewTask(d)}
+                />
+              )}
+              {currentView === 'month' && <MonthView />}
+              {currentView === 'upcoming' && <UpcomingView onEditTask={handleEditTask} />}
+              {currentView === 'inbox' && <InboxView onEditTask={handleEditTask} />}
+              {currentView === 'projects' && <ProjectsView onEditTask={handleEditTask} />}
+              {currentView === 'goals' && <GoalsView />}
+              {currentView === 'notes' && <NotesView />}
+              {currentView === 'stats' && <StatsView />}
+              {currentView === 'focus' && <FocusView />}
+              {currentView === 'archive' && <ArchiveView onEditTask={handleEditTask} />}
+              {currentView === 'settings' && <SettingsView />}
+            </Suspense>
+          </ViewBoundary>
         </main>
       </div>
 

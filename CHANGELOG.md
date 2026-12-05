@@ -5,6 +5,76 @@ All notable changes to the Daymark Organiser project will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0-beta.1] - 2026-12-05
+
+### Daily planning and time blocking
+
+- Day View now offers a Timeline alongside the default List. Both modes share the selected date, and the mode preference survives reload and backup.
+- Schedule a task in multiple blocks or add general activities, breaks, and personal blocks. Planned dates and durations are independent of task deadlines and estimates.
+- Create, edit, move, resize, duplicate, and delete blocks. Undo can restore a deleted block when its revision still matches. Use the editor as a keyboard and touch alternative to dragging.
+- Configure visible timeline hours. A chronological agenda keeps blocks accessible on narrow screens and when schedules are dense or outside the visible hours.
+
+### Availability and workload management
+
+- Set weekly working hours with multiple availability windows per day, explicit non-working days, or unconfigured availability.
+- The planner visualizes overlaps and flags conflicts, reserved-time overlap, and outside-hours blocks. Warnings are advisory, and blocks can still be scheduled.
+- Workload shows planned work, unique calendar occupancy, remaining available capacity, and overbooking. Remaining task effort subtracts recorded time from known estimates and shows future planned allocation separately.
+
+### Timer and Focus integration
+
+- Start, pause, resume, and stop a task timer from its linked block. The global timer stays synchronized across views, and block attribution survives reload. Open task-linked Focus Mode from the Timeline.
+- Compare each block's planned duration with its recorded work and overtime. Day totals allocate work by local calendar time and distinguish attributed work from unattributed work.
+- Deleting or relinking a block settles any affected active segment and keeps historical attribution. The app retains one authoritative task timer. Focus work stops accruing at its persisted deadline, and breaks add no task time.
+
+### Project management
+
+- Edit project names, descriptions, colors, start dates, deadlines, and lifecycle status. Archive or restore projects independently of status. Completing a project leaves its tasks and milestones untouched.
+- Project deletion atomically clears references in tasks, notes, templates, recurring-series defaults, and goals. It preserves task records, timers, and planned blocks. Undo restores eligible associations while preserving intervening edits.
+- Project details show task completion, known and remaining estimates, tasks without estimates, planned work, finalized tracked time, undated legacy totals, and milestone progress for current membership.
+
+### Goal management
+
+- Edit goal details, dates, targets, and units. Manual goals support increments, decrements, and exact corrections. Goals can run daily, weekly, monthly, or long term, with optional start dates, deadlines, and a week-start override.
+- Five tracking methods are available: manual progress, completed-task count, linked-task completion percentage, actual tracked time, and completed milestones. Percentage tracking is long-term only, and an empty task set has zero progress. Lifecycle status is independent of meeting a target.
+- Link individual tasks, projects, or recurring series from a selected nominal occurrence. Exclude individual occurrences or tasks. Overlapping associations count a task once.
+- Existing goals stay manual unless the user opts in. Saved manual progress is preserved. Repeating configuration changes can be queued, revised, or canceled for the next period. Confirmed changes to a long-term measurement retain the previous result.
+
+### Milestones and historical progress
+
+- Create and edit project and goal milestones with optional deadlines. Complete or reopen them manually, reorder with keyboard-accessible buttons, or delete and undo when the owning record still matches.
+- Repeating milestone goals credit completions in the applicable period. Rollover keeps existing milestones intact.
+- Period results close transactionally and retain their original boundaries, tracking configuration, and outcome. Meaningful summaries are retained indefinitely and displayed in pages of 20. Timer work crossing a period boundary is assigned to the corresponding periods.
+
+### Overview dashboard
+
+- Today's Schedule is an optional widget and stays hidden by default. Active Projects, Personal Goals, and Goal Progress show relevant milestones, deadlines, and tracking methods.
+- Existing widget IDs, visibility, ordering, and sizing preferences are preserved. Widgets reflow into one column on narrow screens.
+
+### Data integrity and recovery
+
+- IndexedDB v4 adds indexed time-block storage. Upgrades preserve existing records and intentionally empty workspaces, and a blocked upgrade prompts users to close other Daymark tabs.
+- Planner, goal, milestone, and timer operations use authoritative transactions with workspace generation and revision checks. Cross-tab synchronization and stale-edit safeguards protect newer work. Planned blocks and direct goal associations protect recurring occurrences from automatic cleanup.
+- JSON exports and safety snapshots include planner data, availability, project and goal metadata, milestones, pending changes, and frozen history. Import, reset, and restore replace workspaces atomically. Exports and outgoing snapshots capture elapsed work, and incoming workspaces start with no active timer or Focus session. Older backups remain supported.
+
+### Performance and accessibility
+
+- Day, Projects, Goals, Statistics, and Settings load on demand. The application shell, workspace provider, and global timer stay mounted. A failed view load offers recovery without losing access to the rest of the application.
+- The minified entry fell from 546.18 kB to 420.08 kB, and entry gzip fell from 147.09 kB to 117.14 kB. Initial JavaScript with preloads is 460.30 kB. The Vite chunk-size warning is resolved.
+- Finalized timer totals are cached, and goal progress is calculated in the views that display it. Planner and editor layouts reflow responsively. Modal shortcuts stay within the active editor, keyboard focus returns to the invoking control, and reduced-motion preferences are respected.
+
+### Testing and reliability
+
+- All 131 automated tests pass, with clean lint and a warning-free production build. Native Edge checks used disposable production-preview workspaces under the GitHub Pages base path.
+- Native verification covered upgrade from the released v0.3.0-beta.2 bundle, blocked and intentionally empty v3-to-v4 upgrades, exact downloaded backup reimport, and two-tab concurrency with Web Locks disabled.
+- One local audit sample used 1,000 tasks, 20,000 timer sessions, 230 recurrence slots, 121 daily blocks, 240 milestones, and 85 frozen periods. Populated reload took about 520 ms, and no write transactions were observed during the measured timer ticks or pointer movement. These are single-run observations.
+
+### Known beta limitations
+
+- Actual tab foreground recovery after a missed notification remains unverified. Recovery passed with a synthetic focus event in the browser.
+- Comprehensive screen-reader and custom-theme contrast checks, physical device sleep, broader browser and operating-system coverage, and long-session performance profiling remain open. Calendar and Focus transitions were checked with controlled time.
+- Completion timestamps synthesized by older builds cannot reliably be distinguished from genuine timestamps. Legacy undated timer totals remain visible on the task and do not contribute to dated goals.
+- Cross-midnight planned activities require separate daily blocks. Standalone activity timers, habits and routines, and PWA support remain deferred.
+
 ## [0.3.0-beta.2] - 2026-12-04
 
 ### Task management

@@ -1,7 +1,8 @@
+import { indexTrackedSessions, taskTimeMetrics } from '../utils/plannerTracking';
 import { focusTimerEnd } from '../utils/focusWorkflow';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
-import { calculateTaskTrackedSeconds, formatDurationSeconds } from '../utils/timerUtils';
+import { formatDurationSeconds } from '../utils/timerUtils';
 import { Play, Pause, Square, Timer, AlertCircle } from 'lucide-react';
 
 export const GlobalTimerIndicator: React.FC = () => {
@@ -21,16 +22,13 @@ export const GlobalTimerIndicator: React.FC = () => {
     return () => clearInterval(interval);
   }, [isRunning]);
 
-  if (!activeTimer) {
-    return null;
-  }
+  const taskId = activeTimer?.taskId;
+  const activeTask = useMemo(() => tasks.find((task) => task.id === taskId), [tasks, taskId]);
+  const history = useMemo(() => indexTrackedSessions(activeTask), [activeTask]);
+  if (!activeTimer || !activeTask) return null;
 
-  const activeTask = tasks.find((t) => t.id === activeTimer.taskId);
-  if (!activeTask) {
-    return null;
-  }
-
-  const totalTrackedSeconds = calculateTaskTrackedSeconds(activeTask, activeTimer, activeTimer ? focusTimerEnd(focusWorkflow, activeTimer, Date.now()) : Date.now());
+  const { finalized, live } = taskTimeMetrics(activeTask, activeTimer, focusTimerEnd(focusWorkflow, activeTimer, Date.now()), history);
+  const totalTrackedSeconds = finalized + live;
   const estimatedSeconds = typeof activeTask.duration === 'number' && activeTask.duration > 0 ? activeTask.duration * 60 : 0;
   const hasEstimate = estimatedSeconds > 0;
   const isOvertime = hasEstimate && totalTrackedSeconds > estimatedSeconds;

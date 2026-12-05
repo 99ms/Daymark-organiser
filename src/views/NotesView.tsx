@@ -84,7 +84,7 @@ export const NotesView: React.FC = () => {
               <input
                 type="text"
                 value={activeNote.title}
-                onChange={(e) => updateNote({ ...activeNote, title: e.target.value })}
+                onChange={(e) => updateNote(activeNote.id, { title: e.target.value })}
                 placeholder="Note Title"
                 style={{
                   fontSize: 'var(--font-xl)',
@@ -102,7 +102,7 @@ export const NotesView: React.FC = () => {
 
             <textarea
               value={activeNote.content}
-              onChange={(e) => updateNote({ ...activeNote, content: e.target.value })}
+              onChange={(e) => updateNote(activeNote.id, { content: e.target.value })}
               placeholder="Write Markdown or clean notes here..."
               style={{
                 flex: 1,

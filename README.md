@@ -1,82 +1,36 @@
 # Daymark Organiser
 
-A minimal, local-first personal productivity organiser for planning your days, weeks, and months.
+Daymark is a local-first personal productivity manager. Plan your days, schedule work, track time, and review progress across projects, goals, and milestones. Daymark requires no account and keeps your workspace in your browser.
 
-Daymark helps you plan, track, and accomplish your work without cognitive overload, complex cloud setups, user registration, or subscription lock-in.
+[Open the live application](https://99ms.github.io/Daymark-organiser/)
 
-🚀 **Live Demo**: [https://99ms.github.io/Daymark-organiser/](https://99ms.github.io/Daymark-organiser/)
+## Tasks and recurring work
 
----
+Create, prioritize, tag, and categorize tasks. Quick Add understands inputs such as `Review notes tomorrow at 6pm high priority`. Tasks can stay unscheduled or have a date, time, and estimated duration. Recurring tasks support occurrence-only and future-series edits, plus Skip or Keep policies for missed dates. Each occurrence retains its own subtasks, completion, and timer history.
 
-## 📌 Overview
+## Daily planning and workload
 
-Daymark Organiser is designed around frictionless personal productivity:
-- **Tasks**: Create, prioritize, categorize, tag, and schedule tasks with natural-language parsing.
-- **Priorities**: Color-coded levels (Low, Medium, High, Critical) for clear visual hierarchy.
-- **Planning Views**: Flexible time horizons across Day, Week, Month, and Upcoming schedules.
-- **Projects**: Group related tasks with visual completion metrics.
-- **Goals**: Set and manually track daily, weekly, and monthly targets.
-- **Notes**: Write and edit notes in the workspace.
-- **Recurring Tasks**: Edit an individual occurrence or the future series, choose how to handle missed dates, and keep each occurrence’s work history.
-- **Focus Mode**: Distraction-free execution space with an integrated Pomodoro timer.
-- **Customizable Overview**: Personalize your main dashboard with true drag-and-drop widgets.
-- **Custom Themes**: Select built-in presets or create your own custom color themes with live preview.
-- **Local Safety Snapshots**: Automatic rolling safety backups before database resets or imports.
+Day View opens in List mode by default. Switch to Timeline to schedule tasks in one or more blocks or add activities, breaks, and personal time. Block dates and durations are independent of task deadlines and estimates. Move, resize, duplicate, or delete blocks, and use the editor as a keyboard and touch alternative to dragging. Narrow or crowded schedules have a chronological agenda.
 
-**Local-First Privacy**: All your workspace data is persisted locally in your browser using **IndexedDB**. Daymark requires no user registration or external server setups.
+Set weekly availability with split working hours, non-working days, or unconfigured days. The planner shows overlaps, outside-hours work, remaining capacity, and overbooking. Week, Month, and Upcoming views provide longer planning horizons.
 
----
+## Task timers and Focus Mode
 
-## ✨ Key Features
+Run one shared task timer across tabs. Start it from a task or a linked Timeline block, then pause, resume, or stop it from the task view or the global timer bar. Timeline and project details distinguish planned work from saved timer sessions.
 
-### 📊 Customizable Overview Dashboard
-- **Default Experience**: Clean 12-column desktop command center with completion progress, streak tracking, workload indicator, top priorities, and upcoming schedule.
-- **Priority Filters**: Top Priorities and Upcoming Schedule default to High and Critical. Overdue Tasks defaults to all priorities. These filters are configurable per widget.
-- **True Drag-and-Drop**: Reorder widgets freely across the grid with real-time IndexedDB layout persistence.
-- **Widget Customization**: Resize widgets (1/4, 1/2, 3/4, Full width), hide unused widgets, or restore default layouts anytime.
-- **Expanded Widget Library**: Choose from optional widgets, including:
-  - *Quick Capture*, *Mini Calendar*, *Focus Session*, *Goal Progress*, *Task Breakdown*, *Productivity Trend*, *Recent Notes*, *Time Budget*, *Quick Tasks*, and *Days To*.
+Focus Mode offers 25-minute work and five-minute break presets. Choose an eligible task or open Focus from a linked block to record work on that task. Standalone countdowns are also available. Task-linked work is capped at the saved Focus deadline, breaks add no tracked work, and the next phase starts manually.
 
-### 📅 Multi-Horizon Planning
-- **Day View**: View tasks scheduled for a selected date and filter them by category.
-- **Week View**: Seven-day view of scheduled tasks.
-- **Month View**: Comprehensive monthly calendar overview.
-- **Upcoming View**: Chronological schedule for future tasks and upcoming deadlines.
+## Projects, goals, and milestones
 
-### 📝 Comprehensive Task Management
-- **Progressive Disclosure**: Expand task cards to view subtasks, notes, tags, category badges, and project links.
-- **Natural Language Parsing**: Quick Add parses inputs like `Review notes tomorrow at 6pm high priority` (`N` hotkey).
-- **Top Priorities**: Pin critical daily deliverables to the top of your workspace.
-- **Scheduling**: Leave tasks unscheduled in Quick Tasks or choose a specific date, daily recurrence, or a custom schedule. Due time and estimated duration are optional.
-- **Recurrence**: Edit this occurrence or this and future occurrences, end a series, and choose Skip or Keep for missed dates. Occurrences retain independent completion and timer history.
-- **Categories**: Tasks start uncategorized. Create a category while editing a task, and rename, recolor, or delete categories in Settings.
+- **Projects** group related tasks and show completion, estimated effort, planned work, recorded time, and upcoming milestone deadlines. Edit dates and lifecycle status, archive and restore, or delete the project while keeping associated tasks and their history.
+- **Goals** support manual progress, completed-task count, long-term task completion percentage, tracked time, and completed milestones. Use daily, weekly, monthly, or long-term goals. Link tasks, projects, or recurring series explicitly and exclude individual tasks or occurrences. Existing goals stay manual until you change their tracking method.
+- **Milestones** belong to a project or goal. Set optional deadlines, complete and reopen them manually, and reorder them with keyboard-accessible controls. Completion is independent of linked tasks and owner status.
+- **Goal history** retains meaningful closed-period results, including the tracking configuration and target at the time. Browse prior results from the Goals view.
+- **Notes** stay in the same local workspace.
 
-### 🎯 Projects, Goals & Notes
-- **Projects**: Group related tasks with live completion progress.
-- **Goals**: Independent target tracking for daily habits, weekly output, and monthly milestones.
-- **Notes**: Create, edit, and delete notes in the workspace.
+## Overview and personalization
 
-### ⏱️ Focus Mode & Pomodoro Timer
-- Open Focus Mode with the hourglass icon. Use the 25-minute work and five-minute break presets on their own or select an eligible task.
-- A selected task uses the shared task timer. Task cards show tracked time, estimates, and remaining time or overtime. Pause, resume, or stop from the task card or global timer bar. Reset from the task card and use Undo to restore its history.
-- Timer and Focus state persist in IndexedDB across navigation and reload. Open tabs share one active task timer. When the browser returns after an expired phase, work is recorded only through its deadline. Start each new phase manually.
-
-### 🎨 Themes & Customization
-- **Built-in Presets**:
-  - **Light Mode**: Clean daylight interface.
-  - **Dark Mode**: Slate dark interface.
-  - **AMOLED**: True-black (`#000000`) OLED theme for maximum contrast and battery saving.
-- **Top-Right Theme Cycler**: Instantly cycle between Light → Dark → AMOLED presets.
-- **Theme Creator & Editor**: Create, edit, rename, duplicate, and delete custom themes under **Settings → Appearance & Custom Themes**. Includes live DOM preview and WCAG contrast warning indicators.
-
-### 🔐 Local-First & Data Resilience
-- **IndexedDB Persistence**: All workspace data remains on your device.
-- **Automatic Safety Snapshots**: Rolling 5-snapshot safety net automatically created before database resets or backup imports.
-- **JSON Export & Import**: Export your complete workspace state (including custom themes and overview layout) for off-device protection.
-
-### 📱 Responsive Design & Accessibility
-- **Fluid Layouts**: Responsive desktop, tablet, and mobile layouts with off-canvas drawer navigation.
-- **Accessibility**: Explicit `aria-label` attributes on icon controls, accessible contrast warnings, keyboard navigation, and visible focus indicators.
+Arrange, resize, and hide Overview widgets. Track active projects, goals, upcoming work, and daily priorities. Top Priorities, Upcoming Schedule, and Overdue Tasks have independent priority filters. Today's Schedule stays hidden until you enable it. Choose Light, Dark, or AMOLED, or create a custom theme in Settings.
 
 ---
 
@@ -113,8 +67,8 @@ src/
 ├── components/     # Presentation components (Header, Sidebar, TaskItem, TaskEditorModal)
 ├── context/        # OrganiserContext providing state management, snapshots & persistence
 ├── services/       # IndexedDB, backup validation, snapshots, and sample data
-├── types/          # TypeScript domain models (Task, Priority, Category, Project, Goal, Note, ThemeTokens)
-├── utils/          # Timer coordination, Focus workflow, scheduling, parsing, and themes
+├── types/          # TypeScript domain models (Task, TimeBlock, Project, Goal, Milestone, Note, ThemeTokens)
+├── utils/          # Timer coordination, Focus, planner and goal-period calculations
 ├── views/          # Primary page views (Overview, Day, Week, Month, Focus, Projects, Goals, Notes, Settings)
 ├── App.tsx         # Main layout wrapper & modal router
 ├── index.css       # Global design tokens, typography scale, and responsive grid rules
@@ -168,21 +122,18 @@ npm run preview
 
 ## 🔐 Data, Privacy & Backups
 
-Daymark stores all user data **locally in your browser** via IndexedDB (schema v3). No personal data, tasks, or notes are transmitted to any remote servers.
+Daymark stores your workspace locally in your browser using IndexedDB v4. Tasks, notes, planner data, and preferences stay on the device. Browser storage is tied to the site and browser profile, so clearing site data or losing access to that profile can remove your workspace and local snapshots.
 
-- **No User Account Required**: Use Daymark immediately without creating an account or logging in.
-- **Local Safety Snapshots**: Daymark keeps five rolling snapshots. Import, reset, and snapshot restore save the outgoing workspace before replacement commits.
-- **Exporting Backups**: In Settings, find **Data Resilience & Local Safety** and choose **Export Backup (JSON)**. The export includes recurring series, occurrence history, finalized timer sessions, and a copy of elapsed work at export time. Tracking continues after export.
-- **Restoring Backups**: **Import Backup JSON** replaces the workspace in one transaction. Empty collections stay empty, and the restored workspace starts with no active timer or Focus session.
-- **Data Protection Warning**: Clearing this site's IndexedDB data removes the workspace and local safety snapshots. Users should periodically export JSON backups for long-term protection.
+- **Back up regularly.** In **Settings → Data Resilience & Local Safety**, choose **Export Backup (JSON)** and copy the file somewhere safe. Exports include planner blocks, timer history, projects, goals, milestones, frozen progress, themes, and dashboard preferences. When a timer is running, the export includes a copy of elapsed work without stopping tracking.
+- **Recover from a backup.** **Import Backup JSON** validates the file and replaces the workspace atomically. Daymark keeps five rolling local safety snapshots and saves the outgoing workspace before an import, reset, or snapshot restore. An imported or restored workspace starts without a running task timer or Focus session.
 
 ---
 
 ## 🏷️ Beta Status
 
-This build is **v0.3.0-beta.2**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. See the [changelog](CHANGELOG.md#030-beta2---2026-12-04) for the changes since v0.3.0-beta.1.
+This build is **v0.4.0-beta.1**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The [changelog](CHANGELOG.md#040-beta1---2026-12-05) covers changes since v0.3.0-beta.2, migration verification, and known limitations.
 
-The v2 migration was exercised with a representative browser fixture. A native upgrade from the older deployed bundle and real foreground recovery after a missed notification remain unverified. See the release changelog for the full beta testing limitations and deferred features.
+Cross-midnight plans require separate daily blocks. Standalone activity timers, habit and routine tracking, and PWA installation remain deferred.
 
 ---
 

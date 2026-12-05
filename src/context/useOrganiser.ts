@@ -1,3 +1,7 @@
+import type { MilestoneChange } from '../utils/milestones';
+import type { OccurrenceSlot, RecurringSeries } from '../types';
+import type { goalProgress } from '../utils/goalTracking';
+import type { MinuteInterval, TimeBlock, TimeBlockDraft } from '../types/index.ts';
 import { createContext, useContext } from 'react';
 import type { FocusCommand, FocusWorkflow } from '../utils/focusWorkflow';
 import type { SafetySnapshot } from '../services/db';
@@ -19,6 +23,11 @@ interface OrganiserContextType {
   currentView: ViewMode;
   setCurrentView: (view: ViewMode) => void;
   selectedDate: string;
+  timeBlocks: TimeBlock[];
+  workspaceGeneration: string;
+  saveTimeBlock: (draft: TimeBlockDraft, existing?: TimeBlock, duplicate?: boolean) => Promise<void>;
+  scheduleTimeBlock: (block: TimeBlock, proposal: MinuteInterval) => Promise<void>;
+  deleteTimeBlock: (block: TimeBlock) => Promise<void>;
   setSelectedDate: (date: string) => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
@@ -36,6 +45,9 @@ interface OrganiserContextType {
   categories: Category[];
   projects: Project[];
   goals: Goal[];
+  recurringSeries: RecurringSeries[];
+  occurrenceSlots: OccurrenceSlot[];
+  goalProgressById: ReadonlyMap<string, ReturnType<typeof goalProgress>>;
   notes: Note[];
   templates: TaskTemplate[];
   settings: UserSettings;
@@ -59,6 +71,8 @@ interface OrganiserContextType {
   unarchiveTask: (id: string) => Promise<void>;
 
   activeTimer: ActiveTimerState | null;
+  startBlockTimer: (block: TimeBlock) => Promise<void>;
+  openBlockFocus: (block: TimeBlock) => Promise<void>;
   startTimer: (taskId: string) => Promise<void>;
   pauseTimer: (expected: ActiveTimerState) => Promise<void>;
   resumeTimer: (expected: ActiveTimerState) => Promise<void>;
@@ -74,12 +88,16 @@ interface OrganiserContextType {
 
   addProject: (project: Partial<Project>) => Promise<Project>;
   updateProject: (project: Project) => Promise<void>;
-  deleteProject: (id: string) => Promise<void>;
+  archiveProject: (project: Project, archived: boolean) => Promise<void>;
+  deleteProject: (project: Project) => Promise<void>;
+  changeOwnerMilestone: (kind: 'project' | 'goal', owner: Project | Goal, change: MilestoneChange) => Promise<void>;
   addGoal: (goal: Partial<Goal>) => Promise<Goal>;
-  updateGoal: (goal: Goal) => Promise<void>;
-  deleteGoal: (id: string) => Promise<void>;
+  updateGoal: (goal: Goal, cancelPending?: boolean) => Promise<void>;
+  adjustGoal: (goal: Goal, delta: number) => Promise<void>;
+  archiveGoal: (goal: Goal, archived: boolean) => Promise<void>;
+  deleteGoal: (goal: Goal) => Promise<void>;
   addNote: (note: Partial<Note>) => Promise<Note>;
-  updateNote: (note: Note) => Promise<void>;
+  updateNote: (id: string, patch: Partial<Pick<Note, 'title' | 'content'>>) => Promise<void>;
   deleteNote: (id: string) => Promise<void>;
   addTemplate: (template: TaskTemplate) => Promise<void>;
   updateSettings: (newSettings: Partial<UserSettings>) => Promise<void>;

@@ -1,189 +1,195 @@
-import React, { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { useOrganiser } from '../context/useOrganiser';
 import type { Goal } from '../types';
-import { Target, Plus, CheckCircle, Trash2 } from 'lucide-react';
+import { MilestonePanel } from '../components/MilestonePanel';
+import { GoalEditor } from '../components/ProjectGoalEditor';
+import { GOAL_PERIODS } from '../utils/projectGoals';
+import { GOAL_METHODS, goalDate, goalMembership, provisionalGoalTime } from '../utils/goalTracking';
+import type { ActiveTimerState, GoalConfiguration, GoalSummary } from '../types';
 
-export const GoalsView: React.FC = () => {
-  const { goals, addGoal, updateGoal, deleteGoal } = useOrganiser();
+import type { FocusWorkflow } from '../utils/focusWorkflow';
+import { timerSegmentId } from '../utils/timerUtils';
 
-  const [title, setTitle] = useState('');
-  const [type, setType] = useState<'daily' | 'weekly' | 'monthly'>('weekly');
-  const [targetCount, setTargetCount] = useState(5);
-  const [unit, setUnit] = useState('tasks');
-  const [showAdd, setShowAdd] = useState(false);
+const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
+const goalValue = (value: number, unit: string) => {
+  if (unit === '%') return number.format(value) + '%';
+  const label = value === 1 && (unit === 'tasks' || unit === 'milestones') ? unit.slice(0, -1) : unit;
+  return [number.format(value), label].filter(Boolean).join(' ');
+};
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) return;
+function configLabel(configuration: GoalConfiguration) {
+  return [GOAL_METHODS[configuration.tracking?.method ?? 'manual'], GOAL_PERIODS[configuration.type],
+    goalValue(configuration.targetCount, configuration.unit)].join(' · ');
+}
 
-    await addGoal({
-      title: title.trim(),
-      type,
-      targetCount: Number(targetCount),
-      unit: unit.trim() || 'tasks',
-      currentCount: 0,
-    });
+const HISTORY_PAGE_SIZE = 20;
 
-    setTitle('');
-    setShowAdd(false);
-  };
+function GoalHistory({ history }: { history?: GoalSummary[] }) {
+  const [page, setPage] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const sorted = useMemo(() => expanded ? history?.slice().sort((a, b) => a.period.end! - b.period.end!) ?? [] : [], [expanded, history]);
+  if (!history?.length) return null;
+  const lastPage = Math.ceil(history.length / HISTORY_PAGE_SIZE) - 1;
+  const currentPage = Math.min(page, lastPage);
+  const end = history.length - currentPage * HISTORY_PAGE_SIZE;
+  const start = Math.max(0, end - HISTORY_PAGE_SIZE);
+  return <details className="goal-history" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <summary>Period history ({history.length})</summary>
+    {expanded && <>
+      <p className="management-meta">Frozen results, newest first</p>
+      <ol className="goal-link-list" aria-label="Frozen goal results">
+        {sorted.slice(start, end).reverse().map((entry) => {
+          const { period, value, configuration, reason } = entry;
+          return <li key={period.id}>
+            <strong>{period.localStart ?? 'All earlier dates'} to {period.localEnd}
+              {reason === 'configuration-change' ? ` at ${new Intl.DateTimeFormat(undefined, { timeZone: period.zone, timeStyle: 'short' }).format(period.end!)}` : ' (end exclusive)'}
+            </strong>
+            {reason === 'configuration-change' && <span> · Tracking configuration changed</span>}
+            <div>{configLabel(configuration)} target · Achieved {goalValue(value, configuration.unit)}</div>
+            <div>{entry.achieved ? 'Target reached' : 'Target outstanding'} · {period.zone}
+              {entry.eligible !== undefined && ` · ${entry.completed} of ${entry.eligible} eligible tasks`}
+            </div>
+          </li>;
+        })}
+      </ol>
+      {lastPage > 0 && <div className="management-actions">
+        <button type="button" className="btn btn-secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Newer results</button>
+        <button type="button" className="btn btn-secondary" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}>Older results</button>
+        <span role="status">Page {currentPage + 1} of {lastPage + 1}</span>
+      </div>}
+    </>}
+  </details>;
+}
 
-  const handleIncrement = async (goal: Goal) => {
-    const nextCount = Math.min(goal.currentCount + 1, goal.targetCount);
-    await updateGoal({
-      ...goal,
-      currentCount: nextCount,
-      completed: nextCount >= goal.targetCount,
-    });
-  };
+function GoalLinks({ goal }: { goal: Goal }) {
+  const { tasks, projects, recurringSeries } = useOrganiser();
+  const links = goal.associations;
+  if (!links || !(links.taskIds.length + links.projectIds.length + links.series.length + links.excludedTaskIds.length)) return null;
+  const groups = [
+    { name: 'Direct tasks', items: links.taskIds.slice(0, 20).map((id) => tasks.find((task) => task.id === id)?.title ?? id), total: links.taskIds.length },
+    { name: 'Projects', items: links.projectIds.slice(0, 20).map((id) => projects.find((project) => project.id === id)?.name ?? id), total: links.projectIds.length },
+    { name: 'Recurring series', items: links.series.slice(0, 20).map(({ id, from }) =>
+      `${recurringSeries.find((series) => series.id === id)?.revisions.at(-1)?.defaults.title ?? id} from ${from}`), total: links.series.length },
+    { name: 'Excluded tasks', items: links.excludedTaskIds.slice(0, 20).map((id) => tasks.find((task) => task.id === id)?.title ?? id), total: links.excludedTaskIds.length },
+  ];
+  return <details className="milestone-panel">
+    <summary>Goal associations</summary>
+    <dl className="project-metrics">{groups.filter(({ total }) => total > 0).map(({ name, items, total }) => (
+      <div key={name}><dt>{name} ({total})</dt><dd>{items.join(', ')}{total > items.length ? ` and ${total - items.length} more` : ''}</dd></div>
+    ))}</dl>
+  </details>;
+}
+
+function ProvisionalTime({ goal, timer, focus }: { goal: Goal; timer: ActiveTimerState; focus: FocusWorkflow | null }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, []);
+  const value = provisionalGoalTime(goal, timer, focus, now);
+  return value > 0 ? <p className="management-meta">Running work (provisional) {goalValue(value, goal.unit)}</p> : null;
+}
+
+export function GoalsView() {
+  const { goals, workspaceGeneration, addGoal, updateGoal, adjustGoal, archiveGoal, deleteGoal, goalProgressById, activeTimer, focusWorkflow, tasks, occurrenceSlots } = useOrganiser();
+  const [showArchived, setShowArchived] = useState(false);
+  const [editor, setEditor] = useState<{ generation: string; goal?: Goal }>();
+  const [error, setError] = useState('');
+  const visible = goals.filter((goal) => showArchived || !goal.archivedAt);
+
+  async function run(operation: () => Promise<void>) {
+    setError('');
+    try { await operation(); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not update the goal.'); }
+  }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          backgroundColor: 'var(--bg-card)',
-          padding: '1.25rem 1.5rem',
-          borderRadius: 'var(--radius-lg)',
-          border: '1px solid var(--border-color)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <Target size={24} style={{ color: 'var(--accent-primary)' }} />
-          <div>
-            <h2 style={{ fontSize: '1.3rem', fontWeight: 700 }}>Personal Productivity Goals</h2>
-            <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
-              Track lightweight daily, weekly, and monthly target metrics.
-            </p>
-          </div>
-        </div>
-
-        <button onClick={() => setShowAdd(!showAdd)} className="btn btn-primary">
-          <Plus size={16} /> Add Goal
-        </button>
-      </div>
-
-      {showAdd && (
-        <form
-          onSubmit={handleCreate}
-          style={{
-            backgroundColor: 'var(--bg-card)',
-            padding: '1.25rem',
-            borderRadius: 'var(--radius-md)',
-            border: '1px solid var(--border-color)',
-            display: 'grid',
-            gridTemplateColumns: '1fr 1fr 1fr 1fr auto',
-            gap: '0.75rem',
-            alignItems: 'end',
-          }}
-        >
-          <div>
-            <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>GOAL TITLE</label>
-            <input
-              type="text"
-              placeholder="e.g. Apply to 5 companies"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              required
-            />
-          </div>
-          <div>
-            <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>PERIOD</label>
-            <select value={type} onChange={(e) => setType(e.target.value as any)}>
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
-            </select>
-          </div>
-          <div>
-            <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>TARGET</label>
-            <input
-              type="number"
-              min={1}
-              value={targetCount}
-              onChange={(e) => setTargetCount(Number(e.target.value))}
-            />
-          </div>
-          <div>
-            <label style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>UNIT</label>
-            <input
-              type="text"
-              placeholder="applications, hours..."
-              value={unit}
-              onChange={(e) => setUnit(e.target.value)}
-            />
-          </div>
-          <button type="submit" className="btn btn-primary">
-            Save
+    <div className="management-stack">
+      <section className="management-card">
+        <div className="management-heading">
+          <h2>Personal Productivity Goals</h2>
+          <button className="btn btn-primary" onClick={() => setEditor({ generation: workspaceGeneration })}>
+            <Plus size={16} /> Add goal
           </button>
-        </form>
-      )}
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1rem' }}>
-        {goals.map((g) => {
-          const pct = Math.round((g.currentCount / g.targetCount) * 100);
+        </div>
+        <label className="management-check"><input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} /> Show archived goals</label>
+      </section>
+      {error && <p role="alert">{error}</p>}
+      {visible.length === 0 && <p className="management-meta">No goals to display.</p>}
+      <div className="management-grid">
+        {visible.map((goal) => {
+          const status = goal.status === 'completed' ? 'Completed' : goal.status === 'on-hold' ? 'On hold' : 'Active';
+          const progress = goalProgressById.get(goal.id)!;
+          const method = goal.tracking?.method ?? 'manual';
+          const period = goal.period;
+          const future = Boolean(goal.startDate && period?.start != null && period.start > Date.now());
+          const ended = period?.closed;
+          const timingTask = method === 'tracked-time' && !future && !ended && activeTimer?.isRunning
+            ? tasks.find((task) => task.id === activeTimer.taskId) : undefined;
+          const live = activeTimer && timingTask && !timingTask.timerSessions?.some(({ id }) => id === timerSegmentId(activeTimer))
+            ? goalMembership(goal, { tasks: [timingTask], slots: occurrenceSlots }).length > 0 : false;
           return (
-            <div
-              key={g.id}
-              style={{
-                backgroundColor: 'var(--bg-card)',
-                border: '1px solid var(--border-color)',
-                borderRadius: 'var(--radius-md)',
-                padding: '1.2rem',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                gap: '1rem',
-              }}
-            >
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <span
-                    style={{
-                      fontSize: '0.72rem',
-                      fontWeight: 700,
-                      textTransform: 'uppercase',
-                      color: 'var(--accent-primary)',
-                      padding: '0.15rem 0.4rem',
-                      borderRadius: 'var(--radius-sm)',
-                      background: 'var(--accent-light)',
-                    }}
-                  >
-                    {g.type}
-                  </span>
-                  <button aria-label={`Delete goal ${g.title}`} onClick={() => deleteGoal(g.id)} className="btn-icon" style={{ color: '#ef4444' }}>
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-                <h3 style={{ fontSize: '1.05rem', fontWeight: 600, marginTop: '0.5rem' }}>{g.title}</h3>
+            <article className="management-card" key={goal.id}>
+              <h3>{goal.title}</h3>
+              <p className="management-meta">{GOAL_PERIODS[goal.type]} · {status}{goal.archivedAt ? ' · Archived' : ''}</p>
+              {goal.description && <p>{goal.description}</p>}
+              {goal.startDate && <p>Starts <time dateTime={goal.startDate}>{goal.startDate}</time></p>}
+              {goal.deadline && <p>Due <time dateTime={goal.deadline}>{goal.deadline}</time></p>}
+              <p className="management-meta">{GOAL_METHODS[method]}
+                {future ? ' · Not started' : ended ? ' · Closed period' : ''}
+                {period && (period.localStart || period.localEnd) &&
+                  ` · ${period.localStart ?? 'All earlier dates'} to ${period.localEnd ? period.localEnd + ' (exclusive)' : 'no end'}`}
+              </p>
+              <label className="management-progress">
+                Progress {number.format(progress.value)} / {goalValue(goal.targetCount, goal.unit)} ({progress.percent}% of target)
+                <progress max="100" value={Math.min(100, progress.percent)} />
+              </label>
+              <p className="management-meta">{goalValue(progress.remaining, goal.unit)} remaining</p>
+              {method === 'completion-percent' && <p>{progress.completed ?? 0} of {progress.eligible ?? 0} eligible tasks completed. Changes to the linked task set can change this result.</p>}
+              {live && activeTimer && <ProvisionalTime goal={goal} timer={activeTimer} focus={focusWorkflow} />}
+              {method === 'tracked-time' && <p className="management-meta">Current progress includes saved sessions. An active work timer is counted when it stops or when a period closes. Undated time totals stay on the task.</p>}
+              {method === 'task-count' && goal.type !== 'long-term' && <p className="management-meta">Dated periods count completions with a recorded completion time.</p>}
+              {goal.pending && period && <div className="goal-pending">
+                <p>Pending from {goalDate(goal.pending.effectiveAt, period.zone)}</p>
+                <p>{configLabel(goal.pending.configuration)}</p>
+                {goal.pending.configuration.startDate && <p>Starts {goal.pending.configuration.startDate}</p>}
+                {goal.pending.configuration.deadline && <p>Deadline {goal.pending.configuration.deadline}</p>}
+                {goal.pending.configuration.type === 'weekly' && <p>Weeks start on {goal.pending.configuration.weekStart === undefined
+                  ? 'the workspace preference' : goal.pending.configuration.weekStart === 0 ? 'Sunday' : 'Monday'}.</p>}
+                <button className="btn btn-secondary" onClick={() => void run(() => updateGoal(goal, true))}>Cancel pending changes</button>
+              </div>}
+              {method === 'milestone-count' && goal.type !== 'long-term' &&
+                <p className="management-meta">Only milestones completed in this period count. Earlier milestones stay completed.</p>}
+              <GoalLinks goal={goal} />
+              <GoalHistory history={goal.history} />
+              <MilestonePanel key={workspaceGeneration + goal.id} kind="goal" owner={goal} />
+              {!goal.archivedAt && !future && !ended && goal.status !== 'completed' && method === 'manual' && <div className="management-actions">
+                <button className="btn btn-primary" aria-label={`Increase progress for ${goal.title}`} onClick={() => void run(() => adjustGoal(goal, 1))}>+1</button>
+                <button className="btn btn-secondary" aria-label={`Decrease progress for ${goal.title}`} disabled={goal.currentCount === 0}
+                  onClick={() => void run(() => adjustGoal(goal, -1))}>−1</button>
+              </div>}
+              <div className="management-actions">
+                <button className="btn btn-secondary" onClick={() => setEditor({ generation: workspaceGeneration, goal })}>Edit goal</button>
+                <button className="btn btn-secondary" onClick={() => {
+                  if (goal.archivedAt || window.confirm(`Archive “${goal.title}”? Its progress will be kept.`)) {
+                    void run(() => archiveGoal(goal, !goal.archivedAt));
+                  }
+                }}>{goal.archivedAt ? 'Restore goal' : 'Archive goal'}</button>
+                <button className="btn btn-secondary" onClick={() => {
+                  if (window.confirm(`Delete “${goal.title}” and its progress history and milestones?`)) void run(() => deleteGoal(goal));
+                }}>Delete goal</button>
               </div>
-
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '0.3rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>
-                    {g.currentCount} / {g.targetCount} {g.unit}
-                  </span>
-                  <span style={{ fontWeight: 700 }}>{pct}%</span>
-                </div>
-                <div style={{ height: 6, backgroundColor: 'var(--bg-tertiary)', borderRadius: 'var(--radius-full)', overflow: 'hidden' }}>
-                  <div style={{ height: '100%', width: `${pct}%`, backgroundColor: g.completed ? '#10b981' : 'var(--accent-primary)' }} />
-                </div>
-              </div>
-
-              <button
-                onClick={() => handleIncrement(g)}
-                disabled={g.completed}
-                className={`btn ${g.completed ? 'btn-secondary' : 'btn-primary'}`}
-                style={{ width: '100%' }}
-              >
-                {g.completed ? <CheckCircle size={16} /> : '+ Log Progress'}
-              </button>
-            </div>
+            </article>
           );
         })}
       </div>
+      {editor?.generation === workspaceGeneration && (
+        <GoalEditor goal={editor.goal} onClose={() => setEditor(undefined)} onSave={async (fields) => {
+          if (editor.goal) await updateGoal({ ...editor.goal, ...fields });
+          else await addGoal(fields);
+        }} />
+      )}
     </div>
   );
-};
+}

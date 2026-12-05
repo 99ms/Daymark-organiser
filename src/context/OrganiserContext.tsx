@@ -1,6 +1,10 @@
+import type { MilestoneChange } from '../utils/milestones';
+import { goalNeedsReconcile, goalProgressMap, protectedGoalTasks } from '../utils/goalTracking';
+import type { OccurrenceSlot, RecurringSeries } from '../types';
+import type { MinuteInterval, TimeBlock, TimeBlockDraft } from '../types/index.ts';
 import { createSeries, revisionForEdit, linkedSuccessors, nextSeriesDate, planSeries, planSeriesCompletion, slotId } from '../utils/recurringSeries';
 import { OrganiserContext } from './useOrganiser';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { FocusCommand, FocusWorkflow } from '../utils/focusWorkflow';
 import type { ReactNode } from 'react';
 import type {
@@ -34,16 +38,23 @@ import {
   writeWorkspaceRecord,
   writeCategory,
   DATABASE_UPGRADE_BLOCKED,
+  writeTimeBlock,
   patchWorkspaceSettings,
+  writeProject,
+  writeMilestones,
+  writeGoal,
+  reconcileGoals,
+  patchNoteText,
 } from '../services/db';
 import type { SafetySnapshot } from '../services/db';
-import { hasConflictingTaskEdit, planTaskCompletion, planOnboardingCleanup, orderPriorities, removeUntouchedOccurrence, parseNaturalLanguageTask, parseLocalDate } from '../utils/taskUtils';
+import { hasConflictingTaskEdit, planTaskCompletion, planOnboardingCleanup, orderPriorities, removeUntouchedOccurrence, parseNaturalLanguageTask } from '../utils/taskUtils';
 import { applyThemeTokens, clearCustomThemeTokens } from '../utils/themeUtils';
 import { DEFAULT_CATEGORIES, DEFAULT_PROJECTS, SAMPLE_TASKS } from '../services/sampleData';
-import { format, startOfWeek, startOfMonth } from 'date-fns';
+import { format } from 'date-fns';
 
 export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [currentView, setCurrentView] = useState<ViewMode>('overview');
+  const [timeBlocks, setTimeBlocks] = useState<TimeBlock[]>([]);
   const [selectedDate, setSelectedDate] = useState<string>(format(new Date(), 'yyyy-MM-dd'));
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
@@ -62,6 +73,12 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [categories, setCategories] = useState<Category[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [recurringSeries, setRecurringSeries] = useState<RecurringSeries[]>([]);
+  const [occurrenceSlots, setOccurrenceSlots] = useState<OccurrenceSlot[]>([]);
+  const showsGoalProgress = currentView === 'overview' || currentView === 'goals';
+  const goalProgressById = useMemo(() => showsGoalProgress
+    ? goalProgressMap(goals, { tasks, slots: occurrenceSlots }) : new Map(),
+  [goals, tasks, occurrenceSlots, showsGoalProgress]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
   const [settings, setSettings] = useState<UserSettings>({
@@ -117,12 +134,19 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         if (reconcileSchedule) {
           const now = new Date();
           const today = format(now, 'yyyy-MM-dd');
+          if (snapshot.data.goals.some((goal) => goalNeedsReconcile(goal, now.getTime()))) {
+            await reconcileGoals(snapshot.generation, now.getTime());
+            snapshot = await readWorkspaceSnapshot();
+            if (snapshot.data.goals.some((goal) => goalNeedsReconcile(goal, now.getTime()))) {
+              window.setTimeout(() => void refresh(true), 16);
+            }
+          }
           const scoped = defaultTimerCoordinator.forWorkspace(snapshot.generation);
-          const preview = planSeries(snapshot.data.tasks, snapshot.data.series ?? [], snapshot.data.slots ?? [], today, now.toISOString(), snapshot.focus?.taskId);
+          const preview = planSeries(snapshot.data.tasks, snapshot.data.series ?? [], snapshot.data.slots ?? [], today, now.toISOString(), snapshot.focus?.taskId, new Set([...(snapshot.data.timeBlocks?.flatMap((block) => block.taskId ? [block.taskId] : []) ?? []), ...protectedGoalTasks(snapshot.data.goals)]));
           if (preview.plan.changes.length || preview.plan.additions?.length || preview.plan.series?.length) {
             let more = false;
-            await scoped.mutateTasks((tasks, series, slots, focus) => {
-              const batch = planSeries(tasks, series, slots, today, now.toISOString(), focus?.taskId);
+            await scoped.mutateTasks((tasks, series, slots, focus, _active, scheduled) => {
+              const batch = planSeries(tasks, series, slots, today, now.toISOString(), focus?.taskId, scheduled);
               more = batch.more;
               return batch.plan;
             });
@@ -137,6 +161,9 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         return snapshot;
       }, ({ data, activeTimer: current, generation, focus }) => {
         setSeriesVersions(Object.fromEntries((data.series ?? []).map(({ id, version }) => [id, version])));
+        setTimeBlocks(data.timeBlocks ?? []);
+        setRecurringSeries(data.series ?? []);
+        setOccurrenceSlots(data.slots ?? []);
         setActiveTimer(current);
         setFocusWorkflow(focus);
         if (displayedGeneration.current !== generation) {
@@ -161,6 +188,11 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
           return;
         }
         setCategories(data.categories);
+        setProjects(data.projects);
+        setGoals(data.goals);
+        setNotes(data.notes);
+        setTemplates(data.templates);
+        setSelectedProjectId((current) => current && !data.projects.some(({ id }) => id === current) ? null : current);
         setSelectedCategoryId((current) => current && !data.categories.some(({ id }) => id === current) ? null : current);
         setPriorities(orderPriorities(data.priorities));
         setTasks(data.tasks);
@@ -176,56 +208,9 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     window.addEventListener(DATABASE_UPGRADE_BLOCKED, blocked);
     async function init() {
       try {
-        const { data, generation } = await initializeDatabaseWithSeedData();
+        const { generation } = await initializeDatabaseWithSeedData();
         setDatabaseNotice('');
-        // Phase 9.2: Goal Rollover Engine
-        const todayStr = format(new Date(), 'yyyy-MM-dd');
-        const todayDate = parseLocalDate(todayStr);
-        let goalsChanged = false;
-
-        const rolledOverGoals = data.goals.map((g) => {
-          if (!g.periodStart) return g;
-          let rolledOver = false;
-          let newPeriodStart = todayStr;
-          const periodStartDate = parseLocalDate(g.periodStart);
-
-          if (g.type === 'daily') {
-            if (g.periodStart < todayStr) rolledOver = true;
-          } else if (g.type === 'weekly') {
-            const gWeekStart = startOfWeek(periodStartDate, { weekStartsOn: data.settings.startOfWeek });
-            const currentWeekStart = startOfWeek(todayDate, { weekStartsOn: data.settings.startOfWeek });
-            if (gWeekStart < currentWeekStart) {
-              rolledOver = true;
-              newPeriodStart = format(currentWeekStart, 'yyyy-MM-dd');
-            }
-          } else if (g.type === 'monthly') {
-            const gMonthStart = startOfMonth(periodStartDate);
-            const currentMonthStart = startOfMonth(todayDate);
-            if (gMonthStart < currentMonthStart) {
-              rolledOver = true;
-              newPeriodStart = format(currentMonthStart, 'yyyy-MM-dd');
-            }
-          }
-
-          if (rolledOver) {
-            goalsChanged = true;
-            return {
-              ...g,
-              currentCount: 0,
-              completed: false,
-              periodStart: newPeriodStart
-            };
-          }
-          return g;
-        });
-
-        if (goalsChanged) {
-          for (const goal of rolledOverGoals) {
-            if (data.goals.find((original) => goal.id === original.id) !== goal) {
-              await writeWorkspaceRecord('goals', generation, { put: goal });
-            }
-          }
-        }
+        await reconcileGoals(generation);
 
         // Reconcile activeTimer with loaded tasks using coordinator authoritative state
         try {
@@ -268,6 +253,23 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
       window.clearInterval(calendarCheck);
     };
   }, [refreshTimerSnapshot]);
+
+  const nextGoalBoundary = goals.reduce((earliest, goal) => {
+    if (!goal.period || goal.period.closed) return earliest;
+    const { start, end } = goal.period;
+    return Math.min(earliest, end ?? Infinity, start !== null && start > Date.now() ? start : Infinity);
+  }, Infinity);
+  useEffect(() => {
+    if (!Number.isFinite(nextGoalBoundary)) return;
+    let timeout: number;
+    const schedule = () => {
+      const remaining = nextGoalBoundary - Date.now();
+      if (remaining <= 0) void refreshTimerSnapshot(true);
+      else timeout = window.setTimeout(schedule, Math.min(remaining, 2_147_000_000));
+    };
+    timeout = window.setTimeout(schedule, 0);
+    return () => window.clearTimeout(timeout);
+  }, [nextGoalBoundary, refreshTimerSnapshot]);
 
   const mutateTasks = async (changes: Parameters<typeof timerCoordinator.mutateTasks>[0], additions: Task[] = []) => {
     const result = await timerCoordinator.mutateTasks(changes, additions);
@@ -346,7 +348,7 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
       if (JSON.stringify(task[key]) !== JSON.stringify(original[key])) Object.assign(fields, { [key]: task[key] });
     }
     const now = new Date().toISOString();
-    await mutateTasks((records, definitions, slots, focus, active) => {
+    await mutateTasks((records, definitions, slots, focus, active, scheduled) => {
       const current = records.find(({ id }) => id === task.id);
       if (!current) throw new Error('This occurrence no longer exists.');
       if (hasConflictingTaskEdit(original, current, fields)) {
@@ -383,7 +385,7 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         for (const later of slots) {
           if (later.seriesId !== entry.id || later.date <= slot.date || later.date < format(new Date(), 'yyyy-MM-dd') || !later.taskId || later.taskId === focus?.taskId) continue;
           const row = records.find(({ id }) => id === later.taskId);
-          if (!row || row.occurrenceOverrides?.length || removeUntouchedOccurrence(row, active) !== null) continue;
+          if (!row || scheduled.has(row.id) || row.occurrenceOverrides?.length || removeUntouchedOccurrence(row, active) !== null) continue;
           const revision = next.revisions.at(-1)!;
           let candidate: string | null = revision.anchor && revision.anchor > revision.from ? revision.anchor : revision.from;
           let steps = 0;
@@ -423,33 +425,69 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     await refreshTimerSnapshot(true);
   };
 
+  const saveTimeBlock = async (draft: TimeBlockDraft, existing?: TimeBlock, duplicate = false) => {
+    await writeTimeBlock(workspaceGeneration, existing
+      ? { kind: duplicate ? 'duplicate' : 'edit', id: existing.id, revision: existing.revision, draft }
+      : { kind: 'create', draft });
+    await refreshTimerSnapshot();
+  };
+
+  const scheduleTimeBlock = async (block: TimeBlock, proposal: MinuteInterval) => {
+    const updated = await writeTimeBlock(workspaceGeneration, { kind: 'schedule', id: block.id, revision: block.revision, ...proposal });
+    await refreshTimerSnapshot();
+    addToast('Time block rescheduled', 'info', async () => {
+      try {
+        await writeTimeBlock(workspaceGeneration, { kind: 'schedule', id: block.id, revision: updated.revision,
+          startMinute: block.startMinute, endMinute: block.endMinute });
+        await refreshTimerSnapshot();
+      } catch (error) {
+        addToast(error instanceof Error ? error.message : 'Could not undo the schedule change.', 'error');
+      }
+    });
+  };
+
+  const deleteTimeBlock = async (block: TimeBlock) => {
+    const deleted = await writeTimeBlock(workspaceGeneration, { kind: 'delete', id: block.id, revision: block.revision });
+    await refreshTimerSnapshot();
+    addToast('Time block deleted', 'info', async () => {
+      try {
+        await writeTimeBlock(workspaceGeneration, { kind: 'undo', id: block.id, revision: deleted.revision });
+        await refreshTimerSnapshot();
+      } catch (error) {
+        addToast(error instanceof Error ? error.message : 'Could not restore the block.', 'error');
+      }
+    });
+  };
+
   const deleteTask = async (id: string) => {
     const token = crypto.randomUUID();
     let successorId: string | undefined;
-    const { deletedTasks: [deleted] } = await mutateTasks((records, definitions, slots, focus, active) => {
+    const { deletedTasks: [deleted] } = await mutateTasks((records, definitions, slots, focus, active, scheduled) => {
       const task = records.find((row) => row.id === id);
       const entry = definitions.find((series) => series.id === task?.recurrenceSeriesId);
       const occupied = slots.find(({ taskId }) => taskId === id);
       const replacement = task && entry
-        ? planSeriesCompletion(task, true, new Date().toISOString(), entry, slots, records, active?.taskId, focus?.taskId) : undefined;
+        ? planSeriesCompletion(task, true, new Date().toISOString(), entry, slots, records, active?.taskId, focus?.taskId, scheduled) : undefined;
       successorId = replacement?.additions?.[0]?.id;
       return {
         changes: [{ id, patch: () => null }],
+        detachTimeBlocks: { taskId: id, token },
         additions: replacement?.additions,
         slots: [...(occupied ? [{ ...occupied, taskId: undefined, deleted: token }] : []), ...(replacement?.slots ?? [])],
       };
     });
     if (deleted) addToast(`Deleted "${deleted.title}"`, 'info', async () => {
-      await mutateTasks((records, _series, slots, focus, active) => {
+      await mutateTasks((records, _series, slots, focus, active, scheduled) => {
         const slot = slots.find(({ deleted }) => deleted === token);
         if ((deleted.recurrenceSeriesId && !slot) || records.some((task) => task.id === deleted.id)) return { changes: [] };
         const successor = records.find((task) => task.id === successorId);
-        const canRemove = successor && successor.id !== focus?.taskId && !successor.occurrenceOverrides?.length &&
+        const canRemove = successor && !scheduled.has(successor.id) && successor.id !== focus?.taskId && !successor.occurrenceOverrides?.length &&
           removeUntouchedOccurrence(successor, active) === null;
         const successorSlot = canRemove ? slots.find(({ taskId }) => taskId === successorId) : undefined;
         return {
           changes: canRemove ? [{ id: successor.id, patch: removeUntouchedOccurrence }] : [],
           additions: [deleted],
+          restoreTimeBlocks: { taskId: id, token },
           slots: [...(slot ? [{ ...slot, deleted: undefined, taskId: deleted.id }] : []),
             ...(successorSlot ? [{ ...successorSlot, taskId: undefined }] : [])],
         };
@@ -461,27 +499,36 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     const visible = tasks.find((task) => task.id === id);
     if (!visible) return;
     const completed = !visible.completed;
-    const now = new Date().toISOString();
+    let completionVersion: string | undefined;
+    let previousCompletionAt: string | undefined;
     let generatedId: string | undefined;
-    const { updatedTasks, deletedTasks } = await mutateTasks((records, definitions, slots, focus, active) => {
+    const { updatedTasks, deletedTasks } = await mutateTasks((records, definitions, slots, focus, active, scheduled, transactionTime) => {
       const current = records.find((task) => task.id === id);
       const series = definitions.find(({ id }) => id === current?.recurrenceSeriesId);
       if (!current || current.recurrenceSkipped || current.completed === completed) return { changes: [] };
-      const plan = series ? planSeriesCompletion(current, completed, now, series, slots, records, active?.taskId, focus?.taskId)
+      const now = new Date(transactionTime).toISOString();
+      completionVersion = now;
+      previousCompletionAt = current.completedAt;
+      const plan = series ? planSeriesCompletion(current, completed, now, series, slots, records, active?.taskId, focus?.taskId, scheduled)
         : planTaskCompletion(records, id, completed, now);
       generatedId = plan.additions?.[0]?.id;
       return plan;
     });
     if (!updatedTasks.length) return;
     addToast(completed ? 'Task marked complete' : 'Task uncompleted', 'success', async () => {
-      const undo: TaskChange[] = [{ id, patch: () => ({ completed: visible.completed, completedAt: visible.completedAt }) }];
+      const undo: TaskChange[] = [{ id, patch: () => ({ completed: visible.completed, completedAt: previousCompletionAt }) }];
       if (generatedId) undo.push({ id: generatedId, patch: removeUntouchedOccurrence });
-      await mutateTasks((records, definitions, slots, focus, active) => {
+      await mutateTasks((records, definitions, slots, focus, active, scheduled, transactionTime) => {
         const current = records.find((task) => task.id === id);
-        if (!current || current.completed !== completed || current.updatedAt !== now) return { changes: [] };
+        if (!current || current.completed !== completed || current.updatedAt !== completionVersion) return { changes: [] };
         const series = definitions.find(({ id }) => id === current.recurrenceSeriesId);
         if (series) {
-          const plan = planSeriesCompletion(current, visible.completed, new Date().toISOString(), series, slots, records, active?.taskId, focus?.taskId);
+          const plan = planSeriesCompletion(current, visible.completed, new Date(transactionTime).toISOString(), series, slots, records, active?.taskId, focus?.taskId, scheduled);
+          const completionPatch = plan.changes.find((change) => change.id === id);
+          if (completionPatch && visible.completed) {
+            const patch = completionPatch.patch;
+            completionPatch.patch = (task, timer) => ({ ...patch(task, timer), completedAt: previousCompletionAt });
+          }
           if (!completed && deletedTasks.length) {
             plan.additions = deletedTasks.filter((task) => slots.some((slot) => slot.id === task.occurrenceSlotId && !slot.deleted && !slot.taskId));
             plan.slots = (plan.additions ?? []).flatMap((task) => slots.filter((slot) => slot.id === task.occurrenceSlotId).map((slot) => ({ ...slot, taskId: task.id })));
@@ -575,8 +622,35 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     return () => window.clearTimeout(alarm);
   }, [focusDeadline, workspaceGeneration, refreshTimerSnapshot]);
 
-  const updateFocus = (command: FocusCommand) =>
-    runTimerAction(() => timerCoordinator.runFocusAction(command, focusWorkflow?.revision ?? null));
+  const confirmBlockSwitch = (taskId: string, blockId: string) => {
+    const changing = activeTimer?.isRunning && activeTimer.taskId === taskId && activeTimer.blockId !== blockId;
+    return !changing || window.confirm('Finish the current segment and start a new segment for this block?');
+  };
+
+  const updateFocus = (command: FocusCommand) => {
+    const blockId = focusWorkflow?.blockId;
+    if (command.type === 'start' && focusWorkflow?.phase === 'work' && focusWorkflow.status === 'ready' &&
+      blockId && focusWorkflow.taskId) {
+      if (!confirmBlockSwitch(focusWorkflow.taskId, blockId)) return Promise.resolve();
+      command = { ...command, expectedTimer: activeTimer, confirmAttribution: true };
+    }
+    return runTimerAction(() => timerCoordinator.runFocusAction(command, focusWorkflow?.revision ?? null));
+  };
+
+  const startBlockTimer = async (block: TimeBlock) => {
+    if (!block.taskId || !confirmBlockSwitch(block.taskId, block.id)) return;
+    const taskId = block.taskId;
+    await runTimerAction(() => timerCoordinator.startBlockTimer(taskId, block.id, block.revision, activeTimer, true));
+  };
+
+  const openBlockFocus = async (block: TimeBlock) => {
+    if (!block.taskId) return;
+    await runTimerAction(async () => {
+      await timerCoordinator.runFocusAction({ type: 'select', taskId: block.taskId!, blockId: block.id,
+        blockRevision: block.revision }, focusWorkflow?.revision ?? null);
+      setCurrentView('focus');
+    });
+  };
 
   const startTimer = (id: string) => runTimerAction(() => timerCoordinator.startTimer(id));
   const pauseTimer = (expected: ActiveTimerState) => runTimerAction(() => timerCoordinator.pauseTimer(undefined, expected));
@@ -632,71 +706,87 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     await refreshTimerSnapshot();
   };
 
-  const addProject = async (project: Partial<Project>): Promise<Project> => {
-    const newProject: Project = {
-      id: 'proj-' + Date.now(),
-      name: project.name || 'New Project',
-      description: project.description || '',
-      color: project.color || '#6366f1',
-      deadline: project.deadline,
-      notes: project.notes || '',
-      createdAt: format(new Date(), 'yyyy-MM-dd'),
-    };
-    await writeWorkspaceRecord('projects', workspaceGeneration, { put: newProject });
-    setProjects((prev) => [...prev, newProject]);
-    addToast('Project created', 'success');
-    return newProject;
+  const addProject = async (record: Partial<Project>) => {
+    const { project } = await writeProject(workspaceGeneration, { kind: 'create', record: {
+      name: '', color: '#6366f1', ...record, id: crypto.randomUUID(), createdAt: new Date().toISOString(),
+    } });
+    await refreshTimerSnapshot();
+    return project!;
   };
 
-  const updateProject = async (project: Project) => {
-    await writeWorkspaceRecord('projects', workspaceGeneration, { put: project });
-    setProjects((prev) => prev.map((p) => (p.id === project.id ? project : p)));
+  const updateProject = async (record: Project) => {
+    await writeProject(workspaceGeneration, { kind: 'edit', record });
+    await refreshTimerSnapshot();
   };
 
-  const deleteProject = async (id: string) => {
-    await writeWorkspaceRecord('projects', workspaceGeneration, { delete: id });
-    setProjects((prev) => prev.filter((p) => p.id !== id));
+  const archiveProject = async (project: Project, archived: boolean) => {
+    await writeProject(workspaceGeneration, { kind: archived ? 'archive' : 'restore', id: project.id, revision: project.revision });
+    await refreshTimerSnapshot();
+  };
 
-    // Unlink tasks
-    await mutateTasks((records) => ({
-      changes: records.filter((task) => task.projectId === id)
-        .map((task) => ({ id: task.id, patch: () => ({ projectId: undefined, updatedAt: new Date().toISOString() }) })),
-    }));
+  const deleteProject = async (project: Project) => {
+    const { deletion } = await writeProject(workspaceGeneration, { kind: 'delete', id: project.id, expected: project });
+    await refreshTimerSnapshot();
+    if (deletion) addToast(`Deleted "${project.name}"`, 'info', async () => {
+      try {
+        await writeProject(workspaceGeneration, { kind: 'undo', deletion });
+        await refreshTimerSnapshot();
+      } catch (error) {
+        addToast(error instanceof Error ? error.message : 'Could not restore project.', 'error');
+      }
+    });
+  };
 
-    // Unlink notes
-    const affectedNotes = notes.filter((n) => n.projectId === id);
-    for (const n of affectedNotes) {
-      const updated = { ...n, projectId: undefined, updatedAt: format(new Date(), 'yyyy-MM-dd') };
-      await writeWorkspaceRecord('notes', workspaceGeneration, { put: updated });
-      setNotes((prev) => prev.map((item) => (item.id === n.id ? updated : item)));
+  const changeOwnerMilestone = async (kind: 'project' | 'goal', owner: Project | Goal, change: MilestoneChange) => {
+    try {
+      const result = await writeMilestones(workspaceGeneration, kind, owner, change);
+      await refreshTimerSnapshot();
+      if (result.deleted && result.revision) {
+        const deleted = result.deleted;
+        const expected = { id: owner.id, revision: result.revision };
+        addToast(`Deleted milestone "${deleted.title}"`, 'info', async () => {
+          try {
+            await writeMilestones(workspaceGeneration, kind, expected, { kind: 'undo', deleted });
+            await refreshTimerSnapshot();
+          } catch (failure) {
+            await refreshTimerSnapshot();
+            addToast(failure instanceof Error ? failure.message : 'Could not undo milestone deletion.', 'error');
+          }
+        });
+      }
+    } catch (failure) {
+      await refreshTimerSnapshot();
+      throw failure;
     }
   };
 
-  const addGoal = async (goal: Partial<Goal>): Promise<Goal> => {
-    const newGoal: Goal = {
-      id: 'goal-' + Date.now(),
-      title: goal.title || 'New Goal',
-      type: goal.type || 'weekly',
-      targetCount: goal.targetCount || 1,
-      currentCount: goal.currentCount || 0,
-      unit: goal.unit || 'tasks',
-      periodStart: format(new Date(), 'yyyy-MM-dd'),
-      completed: false,
-    };
-    await writeWorkspaceRecord('goals', workspaceGeneration, { put: newGoal });
-    setGoals((prev) => [...prev, newGoal]);
-    addToast('Goal added', 'success');
-    return newGoal;
+  const addGoal = async (record: Partial<Goal>) => {
+    const goal = await writeGoal(workspaceGeneration, { kind: 'create', record: {
+      title: '', targetCount: 1, currentCount: 0, unit: 'tasks', type: 'weekly', ...record,
+      id: crypto.randomUUID(), periodStart: format(new Date(), 'yyyy-MM-dd'),
+    } });
+    await refreshTimerSnapshot();
+    return goal!;
   };
 
-  const updateGoal = async (goal: Goal) => {
-    await writeWorkspaceRecord('goals', workspaceGeneration, { put: goal });
-    setGoals((prev) => prev.map((g) => (g.id === goal.id ? goal : g)));
+  const updateGoal = async (record: Goal, cancelPending = false) => {
+    await writeGoal(workspaceGeneration, { kind: 'configure', record, cancelPending });
+    await refreshTimerSnapshot();
   };
 
-  const deleteGoal = async (id: string) => {
-    await writeWorkspaceRecord('goals', workspaceGeneration, { delete: id });
-    setGoals((prev) => prev.filter((g) => g.id !== id));
+  const adjustGoal = async (goal: Goal, delta: number) => {
+    await writeGoal(workspaceGeneration, { kind: 'increment', id: goal.id, periodStart: goal.periodStart, periodId: goal.period?.id, delta });
+    await refreshTimerSnapshot();
+  };
+
+  const archiveGoal = async (goal: Goal, archived: boolean) => {
+    await writeGoal(workspaceGeneration, { kind: archived ? 'archive' : 'restore', id: goal.id, revision: goal.revision });
+    await refreshTimerSnapshot();
+  };
+
+  const deleteGoal = async (goal: Goal) => {
+    await writeGoal(workspaceGeneration, { kind: 'delete', id: goal.id, expected: goal });
+    await refreshTimerSnapshot();
   };
 
   const addNote = async (note: Partial<Note>): Promise<Note> => {
@@ -717,10 +807,14 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     return newNote;
   };
 
-  const updateNote = async (note: Note) => {
-    const updated = { ...note, updatedAt: format(new Date(), 'yyyy-MM-dd') };
-    await writeWorkspaceRecord('notes', workspaceGeneration, { put: updated });
-    setNotes((prev) => prev.map((n) => (n.id === note.id ? updated : n)));
+  const updateNote = async (id: string, patch: Partial<Pick<Note, 'title' | 'content'>>) => {
+    try {
+      const updated = await patchNoteText(workspaceGeneration, id, patch, format(new Date(), 'yyyy-MM-dd'));
+      setNotes((prev) => prev.map((note) => note.id === id ? updated : note));
+    } catch (error) {
+      await refreshTimerSnapshot();
+      addToast(error instanceof Error ? error.message : 'Could not update the note.', 'error');
+    }
   };
 
   const deleteNote = async (id: string) => {
@@ -849,6 +943,11 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         currentView,
         setCurrentView,
         selectedDate,
+        timeBlocks,
+        workspaceGeneration,
+        saveTimeBlock,
+        scheduleTimeBlock,
+        deleteTimeBlock,
         setSelectedDate,
         searchQuery,
         setSearchQuery,
@@ -865,6 +964,9 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         categories,
         projects,
         goals,
+        recurringSeries,
+        occurrenceSlots,
+        goalProgressById,
         notes,
         templates,
         settings,
@@ -886,6 +988,8 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         archiveTask,
         unarchiveTask,
         activeTimer,
+        startBlockTimer,
+        openBlockFocus,
         startTimer,
         pauseTimer,
         resumeTimer,
@@ -899,9 +1003,13 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         deleteCategory,
         addProject,
         updateProject,
+        archiveProject,
         deleteProject,
+        changeOwnerMilestone,
         addGoal,
         updateGoal,
+        adjustGoal,
+        archiveGoal,
         deleteGoal,
         addNote,
         updateNote,

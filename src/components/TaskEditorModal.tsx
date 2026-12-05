@@ -352,7 +352,7 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
                 style={{ width: '100%', marginTop: '0.25rem' }}
               >
                 <option value="">No Project</option>
-                {projects.map((pr) => (
+                {projects.filter((pr) => !pr.archivedAt || pr.id === projectId).map((pr) => (
                   <option key={pr.id} value={pr.id}>
                     {pr.name}
                   </option>

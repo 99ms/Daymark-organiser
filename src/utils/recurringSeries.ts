@@ -96,7 +96,7 @@ function wasSkipped(date: string, range: RecurringSeries['skipped'][number]): bo
   return differenceInCalendarDays(localDate, from) % (rule.frequency === 'weekly' ? 7 * interval : interval) === 0;
 }
 
-export function planSeries(tasks: Task[], series: RecurringSeries[], slots: OccurrenceSlot[], today: string, now: string, focusedTask?: string | null) {
+export function planSeries(tasks: Task[], series: RecurringSeries[], slots: OccurrenceSlot[], today: string, now: string, focusedTask?: string | null, scheduled: ReadonlySet<string> = new Set()) {
   const plan: TaskMutationPlan = { changes: [], additions: [], series: [], slots: [] };
   const existing = new Map(slots.map((slot) => [slot.id, slot]));
   const byId = new Map(tasks.map((task) => [task.id, task]));
@@ -140,7 +140,7 @@ export function planSeries(tasks: Task[], series: RecurringSeries[], slots: Occu
     if (cursor !== entry.cursor) plan.series!.push({ ...entry, cursor, skipped });
   }
   for (const slot of slots) {
-    if (slot.date >= today || !slot.taskId || slot.taskId === focusedTask) continue;
+    if (slot.date >= today || !slot.taskId || slot.taskId === focusedTask || scheduled.has(slot.taskId)) continue;
     const entry = series.find(({ id }) => id === slot.seriesId);
     const revision = entry?.revisions.findLast(({ from }) => from <= slot.date);
     const task = byId.get(slot.taskId);
@@ -155,7 +155,7 @@ export function planSeries(tasks: Task[], series: RecurringSeries[], slots: Occu
   return { plan, more };
 }
 
-export function planSeriesCompletion(task: Task, completed: boolean, now: string, entry: RecurringSeries, slots: OccurrenceSlot[], tasks: Task[], activeTask?: string, focusedTask?: string | null): TaskMutationPlan {
+export function planSeriesCompletion(task: Task, completed: boolean, now: string, entry: RecurringSeries, slots: OccurrenceSlot[], tasks: Task[], activeTask?: string, focusedTask?: string | null, scheduled: ReadonlySet<string> = new Set()): TaskMutationPlan {
   const plan: TaskMutationPlan = { changes: [{ id: task.id, patch: () => ({
     completed, completedAt: completed ? now : undefined, updatedAt: now,
   }) }] };
@@ -164,7 +164,7 @@ export function planSeriesCompletion(task: Task, completed: boolean, now: string
   if (!current || !revision || revision.rule.missed) return plan;
   if (!completed) {
     for (const successor of tasks.filter((row) => row.recurrenceSourceId === task.id)) {
-      if (successor.id === activeTask || successor.id === focusedTask || successor.occurrenceOverrides?.length ||
+      if (scheduled.has(successor.id) || successor.id === activeTask || successor.id === focusedTask || successor.occurrenceOverrides?.length ||
         removeUntouchedOccurrence(successor, null) !== null) continue;
       const slot = slots.find(({ taskId }) => taskId === successor.id);
       if (!slot) continue;
