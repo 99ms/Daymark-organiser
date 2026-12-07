@@ -5,12 +5,14 @@ import { useOrganiser } from '../context/useOrganiser';
 import type { FocusCommand } from '../utils/focusWorkflow';
 import { FOCUS_DURATION, focusTimerEnd, remainingFocusMs } from '../utils/focusWorkflow';
 import { formatDurationSeconds } from '../utils/timerUtils';
+import { sameTimerOwner, timerOwner } from '../utils/timerUtils';
 
 const notices = {
   'work-complete': 'Work phase complete. Start a break when you are ready.',
   'break-complete': 'Break complete. Ready for the next work phase.',
-  interrupted: 'The task timer changed elsewhere. This focus session ended.',
+  interrupted: 'The selected timer changed. This Focus session ended.',
   'task-unavailable': 'The selected task is no longer available.',
+  'owner-unavailable': 'The selected habit or routine step is unavailable.',
 };
 
 export const FocusView: React.FC = () => {
@@ -38,7 +40,9 @@ export const FocusView: React.FC = () => {
   const tracked = selected && taskTimeMetrics(selected, activeTimer,
     activeTimer ? focusTimerEnd(focusWorkflow, activeTimer, now) : now, history);
   const elapsed = tracked ? tracked.finalized + tracked.live : 0;
-  const breakBlocked = phase === 'break' && !!selected && activeTimer?.taskId === selected.id && activeTimer.isRunning;
+  const measured = focusWorkflow?.measured;
+  const breakBlocked = phase === 'break' && !!activeTimer?.isRunning &&
+    (measured ? sameTimerOwner(timerOwner(activeTimer), measured.owner) : !!selected && activeTimer.taskId === selected.id);
 
   const act = async (command: FocusCommand) => {
     if (busy) return;
@@ -65,17 +69,18 @@ export const FocusView: React.FC = () => {
             : status === 'running' ? 'Running' : status === 'paused' ? 'Paused' : 'Ready'}
         </p>
         <label className="focus-task">
-          Focus task
-          <select value={selected?.id ?? ''} disabled={busy || status !== 'ready'}
+          Focus owner
+          <select value={measured ? 'measured-owner' : selected?.id ?? ''} disabled={busy || status !== 'ready'}
             onChange={(event) => void act({ type: 'select', taskId: event.target.value || null })}>
             <option value="">No task (standalone)</option>
+            {measured && <option value="measured-owner">{[measured.context, measured.label].filter(Boolean).join(' / ')}</option>}
             {eligible.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}
           </select>
         </label>
-        {block && selected && <p>Planned block: {block.title || selected.title}</p>}
+        {block && (selected || measured) && <p>Planned block: {block.title || selected?.title || measured?.context || measured?.label}</p>}
         {selected?.description && <p>{selected.description}</p>}
         {selected && <p>Tracked task time: {formatDurationSeconds(elapsed)}</p>}
-        {breakBlocked && <p>Pause or stop this task's timer before starting the break.</p>}
+        {breakBlocked && <p>Pause or stop the selected timer before starting the break.</p>}
         <div className="focus-actions">
           <button type="button" className="btn btn-secondary" disabled={busy}
             onClick={() => void act({ type: 'preset', phase: 'work' })}>25 min work</button>

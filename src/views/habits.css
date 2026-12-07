@@ -1,0 +1,66 @@
+.habits-view { max-width: 68rem; min-width: 0; margin-inline: auto; padding-block-end: 1rem; }
+.habits-view :is(h1, h2, h3, h4, p) { margin: 0; overflow-wrap: anywhere; }
+.habits-view h1 { font-size: clamp(1.35rem, 3vw, 1.85rem); }
+.habits-view h2 { font-size: 1.12rem; }
+.habit-row { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .65rem; }
+.habit-header { justify-content: space-between; margin-bottom: .8rem; }
+.habit-navigation { margin-bottom: .85rem; }
+.habits-view button[aria-pressed="true"] { border-color: var(--border-focus); background: var(--accent-light); }
+.habits-view :is(button, input, select, textarea):focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.habit-feedback:not(:empty), .habit-error { margin: .65rem 0; }
+.habit-error { color: var(--text-primary); }
+.habit-muted { color: var(--text-secondary); font-size: .875rem; }
+.habit-items, .habit-date-list, .habit-pauses { list-style: none; margin: .65rem 0 0; padding: 0; display: grid; gap: .55rem; }
+.habit-panel { border: 1px solid var(--border-color); border-radius: .65rem; padding: .75rem; background: var(--bg-card); display: grid; gap: .45rem; }
+.habit-name { display: flex; align-items: center; gap: .55rem; font-size: 1rem; min-width: 0; }
+.habit-name span { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border: 1px solid var(--border-color); border-radius: .45rem; flex: 0 0 auto; }
+.habit-push { margin-inline-start: auto; }
+.habit-progress { display: grid; gap: .15rem; max-width: 28rem; }
+.habit-progress progress { width: 100%; height: .55rem; accent-color: var(--accent-primary); }
+.habit-actions .btn { padding: .35rem .6rem; min-height: 2rem; }
+.habit-totals { display: flex; flex-wrap: wrap; gap: .35rem 1rem; padding-block: .25rem; }
+.habit-totals span { color: var(--text-secondary); }
+.habit-filter { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: .65rem; }
+.habit-filter select { max-width: 100%; }
+.habit-pauses li { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.habit-history { display: grid; gap: .65rem; }
+.habit-history-toggle { margin-inline-start: auto; }
+.habit-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .25rem; }
+.habit-calendar > span { text-align: center; }
+.habit-calendar button, .habit-date-list button {
+  border: 1px solid var(--border-color); background: var(--bg-secondary); color: var(--text-primary);
+  border-radius: .4rem; font: inherit; cursor: pointer; padding: .35rem; min-width: 0;
+}
+.habit-calendar button { min-height: 3.2rem; }
+.habit-calendar button span { display: block; font-size: .7rem; color: var(--text-secondary); overflow-wrap: anywhere; }
+.habit-calendar button[data-status="Completed"] { background: var(--accent-light); }
+.habit-calendar button[data-status="Partial progress"] { border-block-start: .2rem solid var(--accent-primary); }
+.habit-calendar button[data-status="Missed"] { border-style: dashed; }
+.habit-date-list { display: none; margin-top: 0; }
+.habit-date-list.is-visible { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.habit-date-list button { width: 100%; text-align: start; }
+.habit-modal { max-height: calc(100dvh - 2rem); }
+.habit-modal fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.habit-form-content { display: grid; gap: .6rem; }
+.habit-modal .management-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
+.habit-modal input[type="color"] { min-height: 2.25rem; }
+.habit-modal .habit-weekdays { display: flex; flex-wrap: wrap; gap: .4rem .65rem; }
+.habit-modal .habit-weekdays label, .habit-modal .habit-check { display: flex; align-items: center; gap: .3rem; }
+.habit-modal input[type="checkbox"] { width: auto; }
+.habits-view .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.routine-section { margin-block: 0 1rem; }
+.routine-active, .routine-history, .routine-section .habit-filter { margin-block-start: .65rem; }
+.routine-editor-steps, .routine-execution { margin-block: .35rem; padding-inline-start: 1.25rem; display: grid; gap: .5rem; }
+.routine-editor-steps fieldset { display: grid; gap: .4rem; }
+.routine-execution .habit-actions { margin-block-start: .3rem; }
+.routine-history summary { cursor: pointer; overflow-wrap: anywhere; }
+.routine-history details[open] summary { margin-block-end: .4rem; }
+.measured-controls { min-width: 0; font-size: .875rem; }
+.measured-controls .btn { min-height: 2rem; }
+@media (max-width: 600px) {
+  .habit-calendar, .habit-history-toggle { display: none; }
+  .habit-date-list { display: grid; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .habits-view *, .habit-modal { transition: none !important; animation: none !important; }
+}

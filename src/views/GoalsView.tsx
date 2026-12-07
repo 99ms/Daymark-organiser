@@ -10,6 +10,7 @@ import type { ActiveTimerState, GoalConfiguration, GoalSummary } from '../types'
 
 import type { FocusWorkflow } from '../utils/focusWorkflow';
 import { timerSegmentId } from '../utils/timerUtils';
+import { isEntityGoal, isHabitGoal } from '../utils/entityGoals';
 
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 const goalValue = (value: number, unit: string) => {
@@ -46,10 +47,11 @@ function GoalHistory({ history }: { history?: GoalSummary[] }) {
               {reason === 'configuration-change' ? ` at ${new Intl.DateTimeFormat(undefined, { timeZone: period.zone, timeStyle: 'short' }).format(period.end!)}` : ' (end exclusive)'}
             </strong>
             {reason === 'configuration-change' && <span> · Tracking configuration changed</span>}
-            <div>{configLabel(configuration)} target · Achieved {goalValue(value, configuration.unit)}</div>
-            <div>{entry.achieved ? 'Target reached' : 'Target outstanding'} · {period.zone}
-              {entry.eligible !== undefined && ` · ${entry.completed} of ${entry.eligible} eligible tasks`}
+            <div>{configLabel(configuration)} target · {entry.unavailable ? 'No eligible opportunities' : 'Achieved ' + goalValue(value, configuration.unit)}</div>
+            <div>{entry.unavailable ? 'Unavailable' : entry.achieved ? 'Target reached' : 'Target outstanding'} · {period.zone}
+              {entry.eligible !== undefined && ` · ${entry.completed} of ${entry.eligible} eligible ${configuration.tracking?.method === 'habit-consistency' ? 'opportunities' : 'tasks'}`}
             </div>
+            {!!entry.sources?.length && <div>{entry.sources.map(({ label }) => label).join(', ')}</div>}
           </li>;
         })}
       </ol>
@@ -63,8 +65,20 @@ function GoalHistory({ history }: { history?: GoalSummary[] }) {
 }
 
 function GoalLinks({ goal }: { goal: Goal }) {
-  const { tasks, projects, recurringSeries } = useOrganiser();
+  const { tasks, projects, recurringSeries, entityGoalData } = useOrganiser();
   const links = goal.associations;
+  const method = goal.tracking?.method;
+  if (isEntityGoal(method)) {
+    const kind = isHabitGoal(method) ? 'habit' : 'routine';
+    const ids = (kind === 'habit' ? links?.habitIds : links?.routineIds) ?? [];
+    const records = kind === 'habit' ? entityGoalData?.habits : entityGoalData?.routines;
+    return <details className="milestone-panel"><summary>Goal associations</summary>
+      {ids.length ? <ul>{ids.map((id) => {
+        const record = records?.find((item) => item.id === id);
+        return <li key={id}>{record?.name ?? id}{record?.archivedAt ? ' (archived)' : ''}</li>;
+      })}</ul> : <p>No {kind === 'habit' ? 'habits' : 'routines'} linked.</p>}
+    </details>;
+  }
   if (!links || !(links.taskIds.length + links.projectIds.length + links.series.length + links.excludedTaskIds.length)) return null;
   const groups = [
     { name: 'Direct tasks', items: links.taskIds.slice(0, 20).map((id) => tasks.find((task) => task.id === id)?.title ?? id), total: links.taskIds.length },
@@ -127,8 +141,10 @@ export function GoalsView() {
           const ended = period?.closed;
           const timingTask = method === 'tracked-time' && !future && !ended && activeTimer?.isRunning
             ? tasks.find((task) => task.id === activeTimer.taskId) : undefined;
-          const live = activeTimer && timingTask && !timingTask.timerSessions?.some(({ id }) => id === timerSegmentId(activeTimer))
+          const liveTask = activeTimer && timingTask && !timingTask.timerSessions?.some(({ id }) => id === timerSegmentId(activeTimer))
             ? goalMembership(goal, { tasks: [timingTask], slots: occurrenceSlots }).length > 0 : false;
+          const live = liveTask || (method === 'habit-duration' && !future && !ended && activeTimer?.owner && activeTimer.isRunning &&
+            !!activeTimer.habitId && !!goal.associations?.habitIds?.includes(activeTimer.habitId));
           return (
             <article className="management-card" key={goal.id}>
               <h3>{goal.title}</h3>
@@ -141,15 +157,20 @@ export function GoalsView() {
                 {period && (period.localStart || period.localEnd) &&
                   ` · ${period.localStart ?? 'All earlier dates'} to ${period.localEnd ? period.localEnd + ' (exclusive)' : 'no end'}`}
               </p>
+              {progress.unavailable ? <p className="management-meta">No eligible closed opportunities in this period.</p> : <>
               <label className="management-progress">
                 Progress {number.format(progress.value)} / {goalValue(goal.targetCount, goal.unit)} ({progress.percent}% of target)
                 <progress max="100" value={Math.min(100, progress.percent)} />
               </label>
               <p className="management-meta">{goalValue(progress.remaining, goal.unit)} remaining</p>
+              </>}
               {method === 'completion-percent' && <p>{progress.completed ?? 0} of {progress.eligible ?? 0} eligible tasks completed. Changes to the linked task set can change this result.</p>}
+              {method === 'habit-consistency' && !progress.unavailable && <p>{progress.completed} of {progress.eligible} eligible opportunities completed.</p>}
               {live && activeTimer && <ProvisionalTime goal={goal} timer={activeTimer} focus={focusWorkflow} />}
               {method === 'tracked-time' && <p className="management-meta">Current progress includes saved sessions. An active work timer is counted when it stops or when a period closes. Undated time totals stay on the task.</p>}
               {method === 'task-count' && goal.type !== 'long-term' && <p className="management-meta">Dated periods count completions with a recorded completion time.</p>}
+              {method === 'habit-completions' && <p className="management-meta">Each qualifying habit date counts once. Dates without a recorded completion time only count toward an undated goal.</p>}
+              {method === 'habit-duration' && <p className="management-meta">Saved timer intervals count toward this goal. Manual duration and planned time stay separate.</p>}
               {goal.pending && period && <div className="goal-pending">
                 <p>Pending from {goalDate(goal.pending.effectiveAt, period.zone)}</p>
                 <p>{configLabel(goal.pending.configuration)}</p>

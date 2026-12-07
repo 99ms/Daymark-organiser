@@ -131,12 +131,12 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
           style={{
             width: 26,
             height: 26,
-            color: 'var(--accent-primary)',
+            color: 'var(--text-primary)',
             backgroundColor: 'transparent',
             borderRadius: 'var(--radius-sm)',
           }}
           title="Pause timer"
-          aria-label={`Pause timer for "${task.title}". Elapsed: ${formatDurationSeconds(totalTrackedSeconds)}`}
+          aria-label={`Pause timer for "${task.title}"`}
         >
           <Pause size={14} />
         </button>
@@ -148,18 +148,18 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
           style={{
             width: 26,
             height: 26,
-            color: isPaused ? '#f59e0b' : 'var(--text-secondary)',
+            color: 'var(--text-primary)',
             backgroundColor: 'transparent',
             borderRadius: 'var(--radius-sm)',
           }}
           title={isPaused ? 'Resume timer' : 'Start timer'}
           aria-label={
             isPaused
-              ? `Resume timer for "${task.title}". Currently paused at ${formatDurationSeconds(totalTrackedSeconds)}`
+              ? `Resume timer for "${task.title}"`
               : `Start timer for "${task.title}"`
           }
         >
-          <Play size={14} fill={isPaused ? '#f59e0b' : 'currentColor'} />
+          <Play size={14} fill="currentColor" />
         </button>
       )}
 
@@ -172,7 +172,7 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
           style={{
             width: 24,
             height: 24,
-            color: 'var(--text-muted)',
+            color: 'var(--text-primary)',
             backgroundColor: 'transparent',
             borderRadius: 'var(--radius-sm)',
           }}
@@ -185,6 +185,9 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
 
       {/* Elapsed Tracked Time & Estimate/Overtime Metric Display */}
       <div
+        role="timer"
+        aria-label={`Elapsed time for "${task.title}"`}
+        aria-live="off"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -192,13 +195,7 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
           fontSize: 'var(--font-xs)',
           fontFamily: 'monospace',
           fontWeight: 600,
-          color: isOvertime
-            ? '#ef4444'
-            : isRunning
-            ? 'var(--accent-primary)'
-            : isPaused
-            ? '#f59e0b'
-            : 'var(--text-primary)',
+          color: 'var(--text-primary)',
         }}
       >
         <span>{formatDurationSeconds(totalTrackedSeconds)}</span>
@@ -210,7 +207,7 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
               fontSize: '11px',
               fontFamily: 'var(--font-family)',
               fontWeight: 500,
-              color: isOvertime ? '#ef4444' : 'var(--text-muted)',
+              color: 'var(--text-secondary)',
               display: 'inline-flex',
               alignItems: 'center',
               gap: '0.2rem',
@@ -224,7 +221,7 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
                   alignItems: 'center',
                   gap: '0.15rem',
                   fontWeight: 700,
-                  color: '#ef4444',
+                  color: 'var(--text-primary)',
                 }}
                 title={`Overtime: ${formatDurationSeconds(overtimeSeconds)} beyond estimate`}
               >
@@ -248,7 +245,7 @@ export const TaskTimerControls: React.FC<TaskTimerControlsProps> = ({ task }) =>
           style={{
             width: 22,
             height: 22,
-            color: 'var(--text-muted)',
+            color: 'var(--text-secondary)',
             backgroundColor: 'transparent',
             borderRadius: 'var(--radius-sm)',
             marginLeft: '0.15rem',

@@ -1,11 +1,11 @@
 import { projectTaskCounts } from '../utils/projectProgress';
 import { milestoneProgress, upcomingMilestones } from '../utils/milestones';
 import { GOAL_METHODS } from '../utils/goalTracking';
-import { TodaysSchedule } from '../components/TodaysSchedule';
+import { mergeOverviewLayout, WIDGET_TITLES } from '../utils/overviewWidgets';
 import { filterOverviewPriorities, overviewPriorityLevels, priorityLevel } from '../utils/taskUtils';
-import React, { useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
-import type { Task, OverviewWidgetConfig } from '../types';
+import type { Task } from '../types';
 import { TaskItem } from '../components/TaskItem';
 import { DaysToWidget } from '../components/DaysToWidget';
 import {
@@ -49,66 +49,14 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
+const TodaysSchedule = lazy(() => import('../components/TodaysSchedule').then(({ TodaysSchedule }) => ({ default: TodaysSchedule })));
+const HabitRoutineWidget = lazy(() => import('../components/HabitRoutineWidgets'));
+
 interface OverviewViewProps {
   onEditTask: (task: Task) => void;
 }
 
-const ALL_OVERVIEW_WIDGETS: OverviewWidgetConfig[] = [
-  // 11 Core Default Widgets (visible: true)
-  { id: 'today-progress', visible: true, colSpan: 3, order: 1 },
-  { id: 'streak-stats', visible: true, colSpan: 3, order: 2 },
-  { id: 'daily-workload', visible: true, colSpan: 3, order: 3 },
-  { id: 'weekly-stats', visible: true, colSpan: 3, order: 4 },
-  { id: 'top-priorities', visible: true, colSpan: 6, order: 5 },
-  { id: 'overdue-tasks', visible: true, colSpan: 6, order: 6 },
-  { id: 'upcoming-schedule', visible: true, colSpan: 12, order: 7 },
-  { id: 'active-projects', visible: true, colSpan: 3, order: 8 },
-  { id: 'personal-goals', visible: true, colSpan: 3, order: 9 },
-  { id: 'recent-activity', visible: true, colSpan: 3, order: 10 },
-  { id: 'quick-actions', visible: true, colSpan: 3, order: 11 },
-
-  // 9 New Optional Phase 3 Widgets (visible: false by default)
-  { id: 'quick-capture', visible: false, colSpan: 6, order: 12 },
-  { id: 'mini-calendar', visible: false, colSpan: 3, order: 13 },
-  { id: 'focus-session', visible: false, colSpan: 3, order: 14 },
-  { id: 'goal-progress-widget', visible: false, colSpan: 3, order: 15 },
-  { id: 'task-breakdown', visible: false, colSpan: 3, order: 16 },
-  { id: 'productivity-trend', visible: false, colSpan: 6, order: 17 },
-  { id: 'recent-notes', visible: false, colSpan: 3, order: 18 },
-  { id: 'time-budget', visible: false, colSpan: 3, order: 19 },
-  { id: 'inbox-widget', visible: false, colSpan: 3, order: 20 },
-  { id: 'days-to-widget', visible: false, colSpan: 3, order: 21 },
-  { id: 'todays-schedule', visible: false, colSpan: 6, order: 22 },
-];
-
 const goalNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
-
-const DEFAULT_OVERVIEW_LAYOUT: OverviewWidgetConfig[] = ALL_OVERVIEW_WIDGETS;
-
-const WIDGET_TITLES: Record<string, string> = {
-  'today-progress': "Today's Progress",
-  'streak-stats': 'Current Streak',
-  'daily-workload': 'Daily Workload',
-  'weekly-stats': 'This Week',
-  'top-priorities': 'Top Priorities',
-  'overdue-tasks': 'Overdue Tasks',
-  'upcoming-schedule': 'Upcoming Schedule',
-  'active-projects': 'Active Projects',
-  'personal-goals': 'Personal Goals',
-  'recent-activity': 'Recent Activity',
-  'quick-actions': 'Quick Actions',
-  'quick-capture': 'Quick Capture',
-  'mini-calendar': 'Mini Calendar',
-  'focus-session': 'Focus Session',
-  'goal-progress-widget': 'Goal Progress',
-  'task-breakdown': 'Task Breakdown',
-  'productivity-trend': 'Productivity Trend',
-  'recent-notes': 'Recent Notes',
-  'time-budget': 'Time Budget',
-  'inbox-widget': 'Quick Tasks',
-  'days-to-widget': 'Days To',
-  'todays-schedule': "Today's Schedule",
-};
 
 export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
   const {
@@ -126,6 +74,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
     quickAddTask,
     settings,
     updateSettings,
+    changeOverviewLayout,
   } = useOrganiser();
   const projects = workspaceProjects.filter((project) => !project.archivedAt && project.status !== 'completed');
   const goals = workspaceGoals.filter((goal) => !goal.archivedAt);
@@ -135,6 +84,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [draggedWidgetId, setDraggedWidgetId] = useState<string | null>(null);
   const [dragOverWidgetId, setDragOverWidgetId] = useState<string | null>(null);
+  const layoutFocus = useRef<{ id: string; action: 'show' | 'hide' | 'earlier' | 'later'; index?: number } | null>(null);
 
   // Widget specific states
   const [quickCaptureInput, setQuickCaptureInput] = useState('');
@@ -145,31 +95,31 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
   const projectCounts = useMemo(() => new Map(workspaceProjects.map(({ id }) => [id, projectTaskCounts(tasks, id)])),
     [tasks, workspaceProjects]);
 
-  // Layout state resolution with graceful registry merging for newly registered widgets
-  const userLayout = settings.overviewLayout || [];
-  const activeLayout: OverviewWidgetConfig[] = ALL_OVERVIEW_WIDGETS.map((registered) => {
-    const existing = userLayout.find((u) => u.id === registered.id);
-    return existing ? existing : registered;
-  });
+  const sortedLayout = useMemo(() => mergeOverviewLayout(settings.overviewLayout), [settings.overviewLayout]);
+  const visibleWidgets = useMemo(() => sortedLayout.filter((widget) => widget.visible), [sortedLayout]);
+  const hiddenWidgets = sortedLayout.filter((widget) => !widget.visible);
+  useEffect(() => {
+    const pending = layoutFocus.current;
+    if (!pending || !isCustomizing) return;
+    const index = visibleWidgets.findIndex(({ id }) => id === pending.id);
+    const { action } = pending;
+    if (action === 'show' ? index === -1 : action === 'hide' ? index !== -1 : index === pending.index) return;
+    layoutFocus.current = null;
+    const prefix = 'overview-control-' + pending.id + '-';
+    const preferred = document.getElementById(prefix + (action === 'show' ? 'hide' : action === 'hide' ? 'restore' : action));
+    (preferred instanceof HTMLButtonElement && !preferred.disabled ? preferred : document.getElementById(prefix + 'hide'))?.focus();
+  }, [isCustomizing, visibleWidgets]);
 
-  const sortedLayout = [...activeLayout].sort((a, b) => a.order - b.order);
-  const visibleWidgets = sortedLayout.filter((w) => w.visible);
-  const hiddenWidgets = sortedLayout.filter((w) => !w.visible);
+  function setWidgetVisible(id: string, visible: boolean) {
+    layoutFocus.current = { id, action: visible ? 'show' : 'hide' };
+    changeOverviewLayout({ kind: 'visibility', id, visible });
+  }
 
-  // Layout mutation handlers
-  const saveLayout = (newLayout: OverviewWidgetConfig[]) => {
-    updateSettings({ overviewLayout: newLayout });
-  };
-
-  const handleToggleVisibility = (id: string) => {
-    const updated = activeLayout.map((w) => (w.id === id ? { ...w, visible: !w.visible } : w));
-    saveLayout(updated);
-  };
-
-  const handleResizeWidget = (id: string, colSpan: number) => {
-    const updated = activeLayout.map((w) => (w.id === id ? { ...w, colSpan } : w));
-    saveLayout(updated);
-  };
+  function moveWidget(index: number, direction: -1 | 1) {
+    const id = visibleWidgets[index].id;
+    layoutFocus.current = { id, index, action: direction < 0 ? 'earlier' : 'later' };
+    changeOverviewLayout({ kind: 'move', id, target: visibleWidgets[index + direction].id });
+  }
 
   // Drag and drop reorder logic for direct arbitrary drop anywhere in the layout
   const handleDragStart = (e: React.DragEvent, id: string) => {
@@ -194,24 +144,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
       return;
     }
 
-    const currentIndex = sortedLayout.findIndex((w) => w.id === draggedWidgetId);
-    const targetIndex = sortedLayout.findIndex((w) => w.id === targetId);
-
-    if (currentIndex === -1 || targetIndex === -1) return;
-
-    const reordered = [...sortedLayout];
-    const [movedItem] = reordered.splice(currentIndex, 1);
-    reordered.splice(targetIndex, 0, movedItem);
-
-    const updated = reordered.map((w, idx) => ({ ...w, order: idx + 1 }));
-    saveLayout(updated);
+    changeOverviewLayout({ kind: 'move', id: draggedWidgetId, target: targetId });
 
     setDraggedWidgetId(null);
     setDragOverWidgetId(null);
   };
 
   const handleResetLayout = () => {
-    saveLayout(DEFAULT_OVERVIEW_LAYOUT);
+    changeOverviewLayout({ kind: 'reset' });
     setShowResetConfirm(false);
   };
 
@@ -264,6 +204,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
   // Render Widget registry function
   const renderWidgetContent = (widgetId: string) => {
     switch (widgetId) {
+      case 'todays-habits':
+      case 'habit-consistency':
+      case 'todays-routines':
+        return <Suspense fallback={<p role="status">Loading {WIDGET_TITLES[widgetId]}…</p>}>
+          <HabitRoutineWidget key={widgetId} kind={widgetId} customizing={isCustomizing} />
+        </Suspense>;
       case 'today-progress':
         return (
           <div
@@ -674,13 +620,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
                       <div key={g.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--font-base)', fontWeight: 600 }}>
                           <span>{g.title}</span>
-                          <span>{goalNumber.format(progress.value)} / {g.targetCount} {g.unit}</span>
+                          <span>{progress.unavailable ? 'No eligible opportunities' : `${goalNumber.format(progress.value)} / ${g.targetCount} ${g.unit}`}</span>
                         </div>
                         <div className="overview-progress-meta">{GOAL_METHODS[g.tracking?.method ?? 'manual']}
                           {g.deadline && g.deadline >= todayStr && <> · Due <time dateTime={g.deadline}>{g.deadline}</time></>}
                         </div>
-                        <progress className="overview-progress-bar" aria-label={`${g.title} goal progress`} max={100}
-                          value={Math.min(100, pct)} style={{ accentColor: progress.remaining === 0 ? '#10b981' : '#f59e0b' }} />
+                        {!progress.unavailable && <progress className="overview-progress-bar" aria-label={`${g.title} goal progress`} max={100}
+                          value={Math.min(100, pct)} style={{ accentColor: progress.remaining === 0 ? '#10b981' : '#f59e0b' }} />}
                       </div>
                     );
                   })
@@ -1078,11 +1024,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
                       <div key={g.id} style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--font-sm)', fontWeight: 600 }}>
                           <span style={{ color: 'var(--text-primary)' }}>{g.title}</span>
-                          <span style={{ color: 'var(--text-secondary)' }}>{pct}%</span>
+                          <span style={{ color: 'var(--text-secondary)' }}>{progress.unavailable ? 'Unavailable' : pct + '%'}</span>
                         </div>
-                        <div className="overview-progress-meta">{GOAL_METHODS[g.tracking?.method ?? 'manual']} · {goalNumber.format(progress.value)} / {g.targetCount} {g.unit}</div>
-                        <progress className="overview-progress-bar" aria-label={`${g.title} goal progress`} max={100}
-                          value={Math.min(100, pct)} style={{ accentColor: progress.remaining === 0 ? '#10b981' : '#f59e0b' }} />
+                        <div className="overview-progress-meta">{GOAL_METHODS[g.tracking?.method ?? 'manual']} · {progress.unavailable
+                          ? 'No eligible opportunities' : `${goalNumber.format(progress.value)} / ${g.targetCount} ${g.unit}`}</div>
+                        {!progress.unavailable && <progress className="overview-progress-bar" aria-label={`${g.title} goal progress`} max={100}
+                          value={Math.min(100, pct)} style={{ accentColor: progress.remaining === 0 ? '#10b981' : '#f59e0b' }} />}
                       </div>
                     );
                   })}
@@ -1433,7 +1380,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
       }
 
       case 'todays-schedule':
-        return <TodaysSchedule />;
+        return <Suspense fallback={<p role="status">Loading Today’s Schedule…</p>}><TodaysSchedule /></Suspense>;
       case 'days-to-widget':
         return <DaysToWidget />;
 
@@ -1453,7 +1400,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+        <div className="overview-customization" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem' }}>
           {isCustomizing ? (
             <>
               {!showResetConfirm ? (
@@ -1472,7 +1419,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
                 </div>
               )}
 
-              <button onClick={() => setIsCustomizing(false)} className="btn btn-primary">
+              <button onClick={() => { layoutFocus.current = null; setIsCustomizing(false); }} className="btn btn-primary">
                 <Check size={16} /> Done Customizing
               </button>
             </>
@@ -1569,7 +1516,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
             {hiddenWidgets.map((w) => (
               <button
                 key={w.id}
-                onClick={() => handleToggleVisibility(w.id)}
+                id={'overview-control-' + w.id + '-restore'}
+                onClick={() => setWidgetVisible(w.id, true)}
                 className="btn btn-secondary"
                 style={{ fontSize: 'var(--font-xs)', padding: '0.35rem 0.75rem', minHeight: '32px' }}
               >
@@ -1582,7 +1530,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
 
       {/* Dynamic Responsive Widget Grid */}
       <div className="overview-widget-grid">
-        {visibleWidgets.map((widget) => {
+        {visibleWidgets.map((widget, index) => {
           const isDragging = draggedWidgetId === widget.id;
           const isDragOver = dragOverWidgetId === widget.id && !isDragging;
 
@@ -1612,24 +1560,33 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
                     <GripVertical size={16} style={{ color: 'var(--accent-primary)' }} />
                     <span>{WIDGET_TITLES[widget.id] || widget.id}</span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <div className="widget-edit-actions">
+                    <button type="button" className="widget-size-btn" disabled={index === 0} id={'overview-control-' + widget.id + '-earlier'}
+                      aria-label={"Move " + WIDGET_TITLES[widget.id] + " earlier"}
+                      onClick={() => moveWidget(index, -1)}>Earlier</button>
+                    <button type="button" className="widget-size-btn" disabled={index === visibleWidgets.length - 1} id={'overview-control-' + widget.id + '-later'}
+                      aria-label={"Move " + WIDGET_TITLES[widget.id] + " later"}
+                      onClick={() => moveWidget(index, 1)}>Later</button>
                     {/* Size Preset Controls */}
                     <button
-                      onClick={() => handleResizeWidget(widget.id, 3)}
+                      onClick={() => changeOverviewLayout({ kind: 'resize', id: widget.id, colSpan: 3 })}
+                      aria-pressed={widget.colSpan === 3}
                       className={`widget-size-btn ${widget.colSpan === 3 ? 'active' : ''}`}
                       title="Small (1/4 Width)"
                     >
                       Small
                     </button>
                     <button
-                      onClick={() => handleResizeWidget(widget.id, 6)}
+                      onClick={() => changeOverviewLayout({ kind: 'resize', id: widget.id, colSpan: 6 })}
+                      aria-pressed={widget.colSpan === 6}
                       className={`widget-size-btn ${widget.colSpan === 6 ? 'active' : ''}`}
                       title="Medium (1/2 Width)"
                     >
                       Medium
                     </button>
                     <button
-                      onClick={() => handleResizeWidget(widget.id, 12)}
+                      onClick={() => changeOverviewLayout({ kind: 'resize', id: widget.id, colSpan: 12 })}
+                      aria-pressed={widget.colSpan === 12}
                       className={`widget-size-btn ${widget.colSpan === 12 ? 'active' : ''}`}
                       title="Full (Full Width)"
                     >
@@ -1638,10 +1595,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
 
                     {/* Hide Button */}
                     <button
-                      onClick={() => handleToggleVisibility(widget.id)}
+                      id={'overview-control-' + widget.id + '-hide'}
+                      onClick={() => setWidgetVisible(widget.id, false)}
                       className="btn-icon"
                       style={{ width: '24px', height: '24px', color: '#ef4444' }}
-                      title="Hide Widget"
+                      aria-label={"Hide " + WIDGET_TITLES[widget.id]}
                     >
                       <EyeOff size={14} />
                     </button>

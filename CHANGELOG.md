@@ -5,6 +5,53 @@ All notable changes to the Daymark Organiser project will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0-beta.2] - 2026-12-07
+
+### Added
+
+- **Habits.** Track habits independently of tasks. Choose daily, selected-weekday, or flexible weekly schedules and measure a completion, a number, or a duration. Add to a day's progress, correct prior entries, set pause ranges, skip days, and archive or restore habits. Review current and longest streaks, weighted consistency, historical calendars, and heatmaps. Schedule and measurement changes take effect at the applicable future boundary and preserve earlier history.
+- **Routines.** Save reusable routines with ordered required and optional steps. Schedule them daily or on selected weekdays, or start manually. Each workspace keeps one resumable run. Complete it explicitly with recorded step outcomes, including incomplete outcomes. Link steps to habits and review each routine's execution history. Routine estimates and measured time are shown separately.
+- **Shared time tracking and Focus.** Use one workspace timer for tasks, duration habits, and routine steps, with explicit confirmation when switching owners. Focus can track any supported owner or run standalone. Work stops accruing at the saved deadline, and breaks record no work.
+- **Planner.** Link blocks to tasks, habits, or routines. Start a timer from a block to attribute measured time and compare it with the plan. Multiple routine steps can contribute to one routine block. Deleting a block preserves historical time. Availability, occupancy, remaining capacity, and workload warnings still apply.
+- **Goals.** Track qualifying habit completions, recorded habit duration, weighted habit consistency, or completed routines. These join manual progress, completed tasks, task completion percentage, task time, and milestones for nine methods in total.
+- **Overview.** Enable Today's Habits, Habit Consistency, and Today's Routines individually. The three cards are hidden by default, load on demand, and preserve existing widget preferences and layouts.
+
+### Improved
+
+- Planner and goal views distinguish planned time, finalized measured work, and provisional elapsed time. Manual habit entries remain separate from timer sessions.
+- Habit-linked routine steps give an eligible habit its own contribution. Reopening a step removes the applicable contribution while preserving independent habit logs and measured time.
+- Habit consistency uses closed eligible opportunities. The opportunity counts determine how much each selected habit contributes. Zero eligible opportunities are shown as unavailable.
+
+### Fixed
+
+- A retried habit action now notifies other tabs when it reconciles expired Focus work or closes an overdue goal period. A retry with no workspace change stays quiet.
+- Small Overview cards keep their controls visible. Routine step reordering and changes to widget visibility restore focus to a usable control.
+
+### Accessibility
+
+- Timer actions keep a stable accessible name as time elapses. Elapsed time is exposed separately without a live announcement on every tick. Paused and overtime labels use higher-contrast theme text, and timer controls have visible keyboard focus.
+- Habit, routine, planner, goal, and Overview controls support keyboard interaction. Editor layouts were checked from 320 to 1920 pixels with both sidebar states. Theme smoke checks covered Light, Dark, AMOLED, and one custom theme.
+
+### Performance
+
+- Compared with v0.4.0-beta.1, the minified entry fell from 420.08 to 391.38 kB, entry gzip from 117.14 to 115.21 kB, and initial JavaScript including preloads from 460.30 to 453.03 kB. Total generated JavaScript increased from 552.47 to 714.31 kB as the new features added on-demand code.
+- Hidden Overview cards left their code unloaded in the audit. Sampled timer ticks issued zero IndexedDB reads or writes, and sampled planner drag previews issued zero writes.
+
+### Data integrity and compatibility
+
+- Additive IndexedDB upgrades bring schema v4 through v8. A disposable native workspace upgraded directly from the published v4 application, including running and paused Task and Focus state and an intentionally empty workspace. Intermediate schema fixtures were also checked.
+- One authoritative active timer and stable session and credit IDs prevent duplicate measured work and credits. A duration-habit-linked routine step records one canonical measured session. Workspace generation and revision checks protect against stale edits, actions, and undo.
+- Overdue goal periods close atomically before relevant changes. Frozen results retain their original boundaries, configuration, and recorded values.
+- Legacy JSON backups remain supported. Import, reset, and safety-snapshot restore replace the workspace atomically. Exports capture elapsed work without stopping tracking. Imported timers stay stopped, and active routine runs become interrupted history with recorded outcomes preserved.
+- Native tabs synchronized with and without Web Locks. Actual tab foregrounding recovered a deliberately suppressed notification.
+- The release passed 175 automated tests with zero failures or skips, and lint and build were warning-free. Native preview checks used disposable Edge and Chrome workspaces.
+
+### Known limitations
+
+- Comprehensive screen-reader and custom-theme contrast testing, broader browser and operating-system coverage, physical device sleep, and long-session profiling remain open. DST boundaries and transaction fault injection included simulated conditions.
+- Explicit habit timezone migration, background notifications, PWA support, and standalone general-purpose activity timers are deferred. Cross-midnight planner activities require separate daily blocks.
+- Completion timestamps synthesized by earlier builds have limited provenance.
+
 ## [0.4.0-beta.1] - 2026-12-05
 
 ### Daily planning and time blocking

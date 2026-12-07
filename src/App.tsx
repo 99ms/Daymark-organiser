@@ -11,7 +11,6 @@ import type { Task } from './types';
 import { format } from 'date-fns';
 
 // View Imports
-import { OverviewView } from './views/OverviewView';
 import { WeekView } from './views/WeekView';
 import { MonthView } from './views/MonthView';
 import { UpcomingView } from './views/UpcomingView';
@@ -21,8 +20,10 @@ import { FocusView } from './views/FocusView';
 import { ArchiveView } from './views/ArchiveView';
 
 const DayView = lazy(() => import('./views/DayView').then(({ DayView }) => ({ default: DayView })));
+const OverviewView = lazy(() => import('./views/OverviewView').then(({ OverviewView }) => ({ default: OverviewView })));
 const ProjectsView = lazy(() => import('./views/ProjectsView').then(({ ProjectsView }) => ({ default: ProjectsView })));
 const GoalsView = lazy(() => import('./views/GoalsView').then(({ GoalsView }) => ({ default: GoalsView })));
+const HabitsView = lazy(() => import('./views/HabitsView').then(({ HabitsView }) => ({ default: HabitsView })));
 const StatsView = lazy(() => import('./views/StatsView').then(({ StatsView }) => ({ default: StatsView })));
 const SettingsView = lazy(() => import('./views/SettingsView').then(({ SettingsView }) => ({ default: SettingsView })));
 
@@ -179,6 +180,7 @@ const AppContent: React.FC = () => {
               {currentView === 'inbox' && <InboxView onEditTask={handleEditTask} />}
               {currentView === 'projects' && <ProjectsView onEditTask={handleEditTask} />}
               {currentView === 'goals' && <GoalsView />}
+              {currentView === 'habits' && <HabitsView />}
               {currentView === 'notes' && <NotesView />}
               {currentView === 'stats' && <StatsView />}
               {currentView === 'focus' && <FocusView />}

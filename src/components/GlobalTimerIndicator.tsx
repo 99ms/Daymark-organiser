@@ -6,7 +6,7 @@ import { formatDurationSeconds } from '../utils/timerUtils';
 import { Play, Pause, Square, Timer, AlertCircle } from 'lucide-react';
 
 export const GlobalTimerIndicator: React.FC = () => {
-  const { activeTimer, focusWorkflow, tasks, pauseTimer, resumeTimer, stopTimer, setCurrentView, setSelectedDate } = useOrganiser();
+  const { activeTimer, focusWorkflow, tasks, pauseTimer, resumeTimer, stopTimer, setCurrentView, setSelectedDate, navigateMeasured } = useOrganiser();
 
   const isRunning = !!activeTimer?.isRunning;
   const isPaused = activeTimer ? !activeTimer.isRunning : false;
@@ -25,11 +25,17 @@ export const GlobalTimerIndicator: React.FC = () => {
   const taskId = activeTimer?.taskId;
   const activeTask = useMemo(() => tasks.find((task) => task.id === taskId), [tasks, taskId]);
   const history = useMemo(() => indexTrackedSessions(activeTask), [activeTask]);
-  if (!activeTimer || !activeTask) return null;
+  if (!activeTimer || (!activeTask && !activeTimer.owner)) return null;
 
-  const { finalized, live } = taskTimeMetrics(activeTask, activeTimer, focusTimerEnd(focusWorkflow, activeTimer, Date.now()), history);
+  const end = focusTimerEnd(focusWorkflow, activeTimer, Date.now());
+  const { finalized, live } = activeTask ? taskTimeMetrics(activeTask, activeTimer, end, history) : {
+    finalized: activeTimer.owner ? activeTimer.trackedSeconds ?? 0 : 0,
+    live: isRunning ? Math.max(0, Math.floor((end - Date.parse(activeTimer.startTime)) / 1000)) : 0,
+  };
   const totalTrackedSeconds = finalized + live;
-  const estimatedSeconds = typeof activeTask.duration === 'number' && activeTask.duration > 0 ? activeTask.duration * 60 : 0;
+  const title = activeTask?.title ?? (activeTimer.owner ? [activeTimer.context, activeTimer.label].filter(Boolean).join(' / ') : '');
+  const type = activeTimer.owner?.kind === 'habit' ? 'Habit' : activeTimer.owner ? 'Routine step' : 'Task';
+  const estimatedSeconds = activeTimer.owner ? activeTimer.targetSeconds ?? 0 : (activeTask?.duration ?? 0) * 60;
   const hasEstimate = estimatedSeconds > 0;
   const isOvertime = hasEstimate && totalTrackedSeconds > estimatedSeconds;
   const overtimeSeconds = isOvertime ? totalTrackedSeconds - estimatedSeconds : 0;
@@ -46,7 +52,9 @@ export const GlobalTimerIndicator: React.FC = () => {
   };
 
   const handleNavigateToTask = () => {
-    if (activeTask.dueDate) {
+    if (activeTimer.owner) {
+      navigateMeasured(activeTimer.owner);
+    } else if (activeTask?.dueDate) {
       setSelectedDate(activeTask.dueDate);
       setCurrentView('day');
     } else {
@@ -58,7 +66,7 @@ export const GlobalTimerIndicator: React.FC = () => {
     <aside
       className="global-timer-bar"
       role="complementary"
-      aria-label="Active Task Timer Bar"
+      aria-label={activeTimer.owner ? 'Active Timer Bar' : 'Active Task Timer Bar'}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -93,15 +101,15 @@ export const GlobalTimerIndicator: React.FC = () => {
           flex: 1,
           color: 'inherit',
         }}
-        title={`View task "${activeTask.title}" (${activeTask.dueDate ? activeTask.dueDate : 'Quick Tasks'})`}
-        aria-label={`Active task: "${activeTask.title}". Click to navigate to this task.`}
+        title={'Open ' + type.toLowerCase() + ': ' + title}
+        aria-label={'Active ' + type.toLowerCase() + ': ' + title + '. Open owner.'}
       >
         <span
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: isOvertime ? '#ef4444' : isPaused ? '#f59e0b' : 'var(--accent-primary)',
+            color: 'var(--text-primary)',
             flexShrink: 0,
           }}
         >
@@ -119,7 +127,7 @@ export const GlobalTimerIndicator: React.FC = () => {
             maxWidth: 'min(360px, 45vw)',
           }}
         >
-          {activeTask.title}
+          {activeTimer.owner && <small>{type} · </small>}{title}
         </span>
 
         {/* State Tag */}
@@ -136,10 +144,10 @@ export const GlobalTimerIndicator: React.FC = () => {
               : isPaused
               ? 'rgba(245, 158, 11, 0.2)'
               : 'rgba(99, 102, 241, 0.2)',
-            color: isOvertime ? '#ef4444' : isPaused ? '#f59e0b' : 'var(--accent-primary)',
+            color: 'var(--text-primary)',
           }}
         >
-          {isOvertime ? 'Overtime' : isPaused ? 'Paused' : 'Running'}
+          {isPaused ? 'Paused' : isOvertime ? 'Overtime' : 'Running'}
         </span>
       </button>
 
@@ -154,18 +162,18 @@ export const GlobalTimerIndicator: React.FC = () => {
             fontFamily: 'monospace',
             fontSize: 'var(--font-base)',
             fontWeight: 700,
-            color: isOvertime ? '#ef4444' : isPaused ? '#f59e0b' : 'var(--text-primary)',
+            color: 'var(--text-primary)',
           }}
           aria-live="off"
         >
           <span>{formatDurationSeconds(totalTrackedSeconds)}</span>
           {hasEstimate && (
-            <span style={{ fontSize: 'var(--font-xs)', fontFamily: 'var(--font-family)', color: 'var(--text-muted)' }}>
-              / {activeTask.duration}m
+            <span style={{ fontSize: 'var(--font-xs)', fontFamily: 'var(--font-family)', color: 'var(--text-secondary)' }}>
+              / {activeTimer.owner ? formatDurationSeconds(estimatedSeconds) : activeTask?.duration + 'm'}
               {isOvertime && (
                 <span
                   style={{
-                    color: '#ef4444',
+                    color: 'var(--text-primary)',
                     marginLeft: '0.25rem',
                     fontWeight: 600,
                     display: 'inline-flex',
@@ -186,20 +194,21 @@ export const GlobalTimerIndicator: React.FC = () => {
           <button
             type="button"
             onClick={handleTogglePlayPause}
+            disabled={!!(activeTimer.owner && activeTimer.pausedByRoutine)}
             className="btn-icon"
             style={{
               width: 32,
               height: 32,
-              color: isPaused ? '#f59e0b' : 'var(--accent-primary)',
+              color: 'var(--text-primary)',
               backgroundColor: 'var(--bg-secondary)',
               border: '1px solid var(--border-color)',
               borderRadius: 'var(--radius-sm)',
             }}
-            title={isRunning ? 'Pause active timer' : 'Resume active timer'}
+            title={activeTimer.owner && activeTimer.pausedByRoutine ? 'Resume from the routine' : isRunning ? 'Pause active timer' : 'Resume active timer'}
             aria-label={
               isRunning
-                ? `Pause timer for "${activeTask.title}"`
-                : `Resume timer for "${activeTask.title}"`
+                ? `Pause timer for "${title}"`
+                : `Resume timer for "${title}"`
             }
           >
             {isRunning ? <Pause size={15} /> : <Play size={15} fill="currentColor" />}
@@ -212,13 +221,13 @@ export const GlobalTimerIndicator: React.FC = () => {
             style={{
               width: 32,
               height: 32,
-              color: 'var(--text-muted)',
+              color: 'var(--text-primary)',
               backgroundColor: 'var(--bg-secondary)',
               border: '1px solid var(--border-color)',
               borderRadius: 'var(--radius-sm)',
             }}
-            title="Stop timer (commit session to task)"
-            aria-label={`Stop timer for "${activeTask.title}"`}
+            title="Stop and save timer"
+            aria-label={`Stop timer for "${title}"`}
           >
             <Square size={13} fill="currentColor" />
           </button>

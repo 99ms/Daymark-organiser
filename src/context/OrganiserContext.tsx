@@ -1,12 +1,16 @@
 import type { MilestoneChange } from '../utils/milestones';
 import { goalNeedsReconcile, goalProgressMap, protectedGoalTasks } from '../utils/goalTracking';
 import type { OccurrenceSlot, RecurringSeries } from '../types';
-import type { MinuteInterval, TimeBlock, TimeBlockDraft } from '../types/index.ts';
+import type { EntityDestination, MinuteInterval, TimeBlock, TimeBlockDraft } from '../types/index.ts';
+import { mergeOverviewLayout, type OverviewLayoutChange } from '../utils/overviewWidgets';
+import { isEntityGoal, type EntityGoalData } from '../utils/entityGoals';
+import { habitDate, habitDayBounds } from '../utils/habitSchedule';
 import { createSeries, revisionForEdit, linkedSuccessors, nextSeriesDate, planSeries, planSeriesCompletion, slotId } from '../utils/recurringSeries';
 import { OrganiserContext } from './useOrganiser';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import type { FocusCommand, FocusWorkflow } from '../utils/focusWorkflow';
 import type { ReactNode } from 'react';
+import type { MeasuredOwner, TimerOwner } from '../types/measuredTime';
 import type {
   Task,
   Priority,
@@ -23,6 +27,8 @@ import type {
 import {
   ACTIVE_TIMER_STORAGE_KEY,
   applyLatestSnapshot,
+  sameTimerOwner,
+  timerOwner,
 } from '../utils/timerUtils';
 import type { TaskChange } from '../utils/timerCoordinator';
 import { defaultTimerCoordinator } from '../utils/timerCoordinator';
@@ -38,6 +44,9 @@ import {
   writeWorkspaceRecord,
   writeCategory,
   DATABASE_UPGRADE_BLOCKED,
+  HABIT_WORKSPACE_CHANGED,
+  HABIT_INVALIDATION_PREFIX,
+  readEntityGoalData,
   writeTimeBlock,
   patchWorkspaceSettings,
   writeProject,
@@ -64,6 +73,10 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [activeTimer, setActiveTimer] = useState<ActiveTimerState | null>(null);
+  const [measuredDestination, setMeasuredDestination] = useState<{ owner: MeasuredOwner } | null>(null);
+  const [plannerDestination, setPlannerDestination] = useState<EntityDestination | null>(null);
+  const clearPlannerDestination = useCallback(() => setPlannerDestination(null), []);
+  const clearMeasuredDestination = useCallback(() => setMeasuredDestination(null), []);
   const [workspaceGeneration, setWorkspaceGeneration] = useState(INITIAL_GENERATION);
   const displayedGeneration = useRef<string | null>(null);
   const replacing = useRef(false);
@@ -75,12 +88,6 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
   const [goals, setGoals] = useState<Goal[]>([]);
   const [recurringSeries, setRecurringSeries] = useState<RecurringSeries[]>([]);
   const [occurrenceSlots, setOccurrenceSlots] = useState<OccurrenceSlot[]>([]);
-  const showsGoalProgress = currentView === 'overview' || currentView === 'goals';
-  const goalProgressById = useMemo(() => showsGoalProgress
-    ? goalProgressMap(goals, { tasks, slots: occurrenceSlots }) : new Map(),
-  [goals, tasks, occurrenceSlots, showsGoalProgress]);
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [templates, setTemplates] = useState<TaskTemplate[]>([]);
   const [settings, setSettings] = useState<UserSettings>({
     theme: 'dark',
     accentColor: '#6366f1',
@@ -91,6 +98,43 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     defaultPriorityId: 'p-med',
     notificationsEnabled: false,
   });
+  const overviewGoalVisible = useMemo(() => mergeOverviewLayout(settings.overviewLayout)
+    .some(({ id, visible }) => visible && (id === 'personal-goals' || id === 'goal-progress-widget')), [settings.overviewLayout]);
+  const showsGoalProgress = currentView === 'goals' || (currentView === 'overview' && overviewGoalVisible);
+  const entityGoalKey = JSON.stringify(goals.filter((goal) => isEntityGoal(goal.tracking?.method)).map(({ id, tracking, associations }) =>
+    [id, tracking?.method, associations?.habitIds, associations?.routineIds]));
+  const currentGoals = useRef(goals);
+  currentGoals.current = goals;
+  const [goalData, setGoalData] = useState<{ key: string; generation: string; sources: EntityGoalData }>();
+  const entityGoalData = goalData?.key === entityGoalKey && goalData.generation === workspaceGeneration ? goalData.sources : undefined;
+  useEffect(() => {
+    if (!showsGoalProgress || entityGoalKey === '[]') return;
+    let version = 0;
+    const refresh = () => {
+      const request = ++version;
+      void readEntityGoalData(workspaceGeneration, currentGoals.current).then((sources) => {
+        if (request === version) setGoalData({ key: entityGoalKey, generation: workspaceGeneration, sources });
+      }, () => { if (request === version) setGoalData(undefined); });
+    };
+    const storage = (event: StorageEvent) => {
+      if (event.key === ACTIVE_TIMER_STORAGE_KEY && event.newValue?.startsWith(HABIT_INVALIDATION_PREFIX)) refresh();
+    };
+    refresh();
+    window.addEventListener(HABIT_WORKSPACE_CHANGED, refresh);
+    window.addEventListener('storage', storage);
+    window.addEventListener('focus', refresh);
+    return () => {
+      version++;
+      window.removeEventListener(HABIT_WORKSPACE_CHANGED, refresh);
+      window.removeEventListener('storage', storage);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [showsGoalProgress, entityGoalKey, workspaceGeneration]);
+  const goalProgressById = useMemo(() => showsGoalProgress
+    ? goalProgressMap(goals, { tasks, slots: occurrenceSlots, ...entityGoalData }) : new Map(),
+  [goals, tasks, occurrenceSlots, showsGoalProgress, entityGoalData]);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [templates, setTemplates] = useState<TaskTemplate[]>([]);
 
   const [seriesVersions, setSeriesVersions] = useState<Record<string, string>>({});
   const [databaseNotice, setDatabaseNotice] = useState('');
@@ -232,9 +276,11 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
       if (event.key === ACTIVE_TIMER_STORAGE_KEY) void refreshTimerSnapshot();
     };
     const handleFocus = () => { void refreshTimerSnapshot(true); };
+    const handleHabitChange = () => { void refreshTimerSnapshot(); };
     const requests = snapshotRequest.current;
     window.addEventListener('storage', handleStorageChange);
     window.addEventListener('focus', handleFocus);
+    window.addEventListener(HABIT_WORKSPACE_CHANGED, handleHabitChange);
     document.addEventListener('visibilitychange', handleFocus);
     let day = format(new Date(), 'yyyy-MM-dd');
     const calendarCheck = window.setInterval(() => {
@@ -249,16 +295,26 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
       window.removeEventListener(DATABASE_UPGRADE_BLOCKED, blocked);
       window.removeEventListener('storage', handleStorageChange);
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener(HABIT_WORKSPACE_CHANGED, handleHabitChange);
       document.removeEventListener('visibilitychange', handleFocus);
       window.clearInterval(calendarCheck);
     };
   }, [refreshTimerSnapshot]);
 
-  const nextGoalBoundary = goals.reduce((earliest, goal) => {
-    if (!goal.period || goal.period.closed) return earliest;
-    const { start, end } = goal.period;
-    return Math.min(earliest, end ?? Infinity, start !== null && start > Date.now() ? start : Infinity);
-  }, Infinity);
+  const nextGoalBoundary = useMemo(() => {
+    const now = Date.now();
+    const consistencyLinks = new Set(goals.filter((goal) => goal.tracking?.method === 'habit-consistency' && !goal.period?.closed)
+      .flatMap((goal) => goal.associations?.habitIds ?? []));
+    const zones = new Set(entityGoalData?.habits?.filter(({ id }) => consistencyLinks.has(id)).map(({ timezone }) => timezone));
+    let boundary = Infinity;
+    for (const zone of zones) boundary = Math.min(boundary, habitDayBounds(habitDate(now, zone), zone)[1]);
+    for (const goal of goals) {
+      if (!goal.period || goal.period.closed) continue;
+      const { start, end } = goal.period;
+      boundary = Math.min(boundary, end ?? Infinity, start !== null && start > now ? start : Infinity);
+    }
+    return boundary;
+  }, [entityGoalData, goals]);
   useEffect(() => {
     if (!Number.isFinite(nextGoalBoundary)) return;
     let timeout: number;
@@ -622,23 +678,27 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     return () => window.clearTimeout(alarm);
   }, [focusDeadline, workspaceGeneration, refreshTimerSnapshot]);
 
-  const confirmBlockSwitch = (taskId: string, blockId: string) => {
-    const changing = activeTimer?.isRunning && activeTimer.taskId === taskId && activeTimer.blockId !== blockId;
-    return !changing || window.confirm('Finish the current segment and start a new segment for this block?');
+  const confirmTimerSwitch = (owner: TimerOwner, blockId?: string) => {
+    const changing = activeTimer && (!sameTimerOwner(timerOwner(activeTimer), owner) ||
+      ((owner.kind !== 'task' || (blockId && activeTimer.isRunning)) && activeTimer.blockId !== blockId));
+    return !changing || window.confirm('Save any elapsed time from the current timer and switch to this timer?');
   };
 
   const updateFocus = (command: FocusCommand) => {
-    const blockId = focusWorkflow?.blockId;
+    const owner = focusWorkflow?.measured?.owner ?? (focusWorkflow?.taskId ?
+      { kind: 'task' as const, taskId: focusWorkflow.taskId } : undefined);
+    const blockId = focusWorkflow?.blockId ?? (owner && activeTimer?.owner &&
+      sameTimerOwner(activeTimer.owner, owner) ? activeTimer.blockId : undefined);
     if (command.type === 'start' && focusWorkflow?.phase === 'work' && focusWorkflow.status === 'ready' &&
-      blockId && focusWorkflow.taskId) {
-      if (!confirmBlockSwitch(focusWorkflow.taskId, blockId)) return Promise.resolve();
+      owner) {
+      if (!confirmTimerSwitch(owner, blockId)) return Promise.resolve();
       command = { ...command, expectedTimer: activeTimer, confirmAttribution: true };
     }
     return runTimerAction(() => timerCoordinator.runFocusAction(command, focusWorkflow?.revision ?? null));
   };
 
   const startBlockTimer = async (block: TimeBlock) => {
-    if (!block.taskId || !confirmBlockSwitch(block.taskId, block.id)) return;
+    if (!block.taskId || !confirmTimerSwitch({ kind: 'task', taskId: block.taskId }, block.id)) return;
     const taskId = block.taskId;
     await runTimerAction(() => timerCoordinator.startBlockTimer(taskId, block.id, block.revision, activeTimer, true));
   };
@@ -652,7 +712,23 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     });
   };
 
-  const startTimer = (id: string) => runTimerAction(() => timerCoordinator.startTimer(id));
+  const startTimer = (id: string) => confirmTimerSwitch({ kind: 'task', taskId: id })
+    ? runTimerAction(() => timerCoordinator.startTimer(id, undefined, activeTimer, true)) : Promise.resolve();
+  const startMeasuredTimer = (owner: MeasuredOwner, block?: TimeBlock) => confirmTimerSwitch(owner, block?.id)
+    ? runTimerAction(() => timerCoordinator.startMeasured(owner, activeTimer, true, undefined, block)) : Promise.resolve();
+  const openMeasuredFocus = (owner: MeasuredOwner, block?: TimeBlock) => runTimerAction(async () => {
+    await timerCoordinator.runFocusAction({ type: 'select-measured', owner, blockId: block?.id,
+      blockRevision: block?.revision }, focusWorkflow?.revision ?? null);
+    setCurrentView('focus');
+  });
+  const openPlannerEntity = (link: EntityDestination) => {
+    setPlannerDestination(link);
+    setCurrentView('habits');
+  };
+  const navigateMeasured = (owner: MeasuredOwner) => {
+    setMeasuredDestination({ owner });
+    setCurrentView('habits');
+  };
   const pauseTimer = (expected: ActiveTimerState) => runTimerAction(() => timerCoordinator.pauseTimer(undefined, expected));
   const resumeTimer = (expected: ActiveTimerState) => runTimerAction(() => timerCoordinator.resumeTimer(undefined, expected));
   const stopTimer = (expected: ActiveTimerState) => runTimerAction(() => timerCoordinator.stopTimer(undefined, expected));
@@ -828,10 +904,15 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     addToast('Template saved', 'success');
   };
 
-  const updateSettings = async (newSettings: Partial<UserSettings>) => {
-    await patchWorkspaceSettings(workspaceGeneration, newSettings);
+  const updateSettings = async (newSettings: Partial<UserSettings>, layout?: OverviewLayoutChange) => {
+    await patchWorkspaceSettings(workspaceGeneration, newSettings, undefined, layout);
     await refreshTimerSnapshot();
     addToast('Settings saved', 'success');
+  };
+  const changeOverviewLayout = (change: OverviewLayoutChange) => {
+    void updateSettings({}, change).catch((error: unknown) => {
+      addToast(error instanceof Error ? error.message : 'Could not save the Overview layout.', 'error');
+    });
   };
 
   const exportDataJSON = exportWorkspaceJSON;
@@ -967,6 +1048,7 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         recurringSeries,
         occurrenceSlots,
         goalProgressById,
+        entityGoalData,
         notes,
         templates,
         settings,
@@ -988,6 +1070,14 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         archiveTask,
         unarchiveTask,
         activeTimer,
+        measuredDestination,
+        plannerDestination,
+        openPlannerEntity,
+        clearPlannerDestination,
+        clearMeasuredDestination,
+        navigateMeasured,
+        startMeasuredTimer,
+        openMeasuredFocus,
         startBlockTimer,
         openBlockFocus,
         startTimer,
@@ -1016,6 +1106,7 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         deleteNote,
         addTemplate,
         updateSettings,
+        changeOverviewLayout,
         addToast,
         removeToast,
         exportDataJSON,

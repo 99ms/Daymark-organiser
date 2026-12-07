@@ -6,7 +6,8 @@ import type { MinuteInterval, Task, TimeBlock, TimeBlockType, Weekday } from '..
 import { useOrganiser } from '../context/useOrganiser';
 import { TimeBlockEditor } from '../components/TimeBlockEditor';
 import { BlockTracking } from '../components/BlockTracking';
-import { dailyTrackedTime, indexTrackedSessions } from '../utils/plannerTracking';
+import { EntityBlockTracking } from '../components/EntityBlockTracking';
+import { dailyTrackedTime, indexTrackedSessions, measuredBlockTime } from '../utils/plannerTracking';
 import { formatDurationSeconds, timerSegmentId } from '../utils/timerUtils';
 import { PlannerPreferences } from '../components/PlannerPreferences';
 import { BLOCK_TYPES, blockClockNotice, minuteLabel, timeBlockTitle } from '../utils/timeBlocks';
@@ -14,6 +15,12 @@ import { assignScheduleLanes, DEFAULT_TIMELINE_HOURS, measureSchedule, proposeSc
 import type { ScheduleHandle } from '../utils/plannerSchedule';
 import { focusTimerEnd } from '../utils/focusWorkflow';
 import { parseLocalDate } from '../utils/taskUtils';
+import { usePlannerEntities } from '../utils/usePlannerEntities';
+import { usePlannerMeasured } from '../utils/usePlannerMeasured';
+import { habitQualification } from '../utils/habitSchedule';
+import type { MeasuredSession } from '../types/measuredTime';
+
+const noMeasuredSessions: MeasuredSession[] = [];
 
 const scale = 1.4;
 const minutes = (value: number | null) => value === null ? 'Unknown' : `${Math.ceil(value)} min`;
@@ -29,7 +36,7 @@ interface Gesture {
 }
 
 export function DayTimeline({ onEditTask }: { onEditTask: (task: Task) => void }) {
-  const { selectedDate, timeBlocks, tasks, settings, scheduleTimeBlock, activeTimer, focusWorkflow } = useOrganiser();
+  const { selectedDate, timeBlocks, tasks, settings, scheduleTimeBlock, activeTimer, focusWorkflow, workspaceGeneration } = useOrganiser();
   const [trackingId, setTrackingId] = useState<string | null>(null);
   const [editor, setEditor] = useState<{ type: TimeBlockType; block?: TimeBlock } | null>(null);
   const [showAllHours, setShowAllHours] = useState(false);
@@ -46,6 +53,27 @@ export function DayTimeline({ onEditTask }: { onEditTask: (task: Task) => void }
   const start = showAllHours ? 0 : configured.startMinute;
   const end = showAllHours ? 1440 : configured.endMinute;
   const blocks = useMemo(() => timeBlocks.filter((block) => block.localDate === selectedDate).sort(order), [selectedDate, timeBlocks]);
+  const { entities } = usePlannerEntities(workspaceGeneration, selectedDate);
+  const measuredBlocks = useMemo(() => blocks.filter((block) => block.association || block.detachedAssociation), [blocks]);
+  const { sessions = noMeasuredSessions, error: historyError } = usePlannerMeasured(workspaceGeneration, blocks.map(({ id }) => id));
+  const byBlock = useMemo(() => {
+    const grouped = new Map<string, MeasuredSession[]>();
+    for (const session of sessions) if (session.blockId) {
+      const rows = grouped.get(session.blockId) ?? [];
+      rows.push(session);
+      grouped.set(session.blockId, rows);
+    }
+    return grouped;
+  }, [sessions]);
+  const effectiveNow = activeTimer ? focusTimerEnd(focusWorkflow, activeTimer, now.getTime()) : now.getTime();
+  const measured = useMemo(() => new Map(blocks.filter((block) => block.association || block.detachedAssociation || byBlock.has(block.id))
+    .map((block) => [block.id, measuredBlockTime(block, byBlock.get(block.id) ?? noMeasuredSessions, null, 0)])),
+  [blocks, byBlock]);
+  const liveBlock = activeTimer?.owner && blocks.find(({ id }) => id === activeTimer.blockId);
+  const measuredLive = activeTimer && liveBlock && !(byBlock.get(liveBlock.id)?.some(({ id }) => id === timerSegmentId(activeTimer)))
+    ? measuredBlockTime(liveBlock, noMeasuredSessions, activeTimer, effectiveNow) : null;
+  const measuredSavedToday = useMemo(() => [...measured.values()].reduce((total, row) => total + row.onDate, 0), [measured]);
+  const measuredToday = measuredSavedToday + (measuredLive?.onDate ?? 0);
   const visible = useMemo(() => blocks.filter((block) => block.startMinute < end && block.endMinute > start), [blocks, start, end]);
   const outside = blocks.filter((block) => block.startMinute < start || block.endMinute > end).length;
   const { placements, dense } = useMemo(() => assignScheduleLanes(visible), [visible]);
@@ -136,10 +164,22 @@ export function DayTimeline({ onEditTask }: { onEditTask: (task: Task) => void }
 
   function card(block: TimeBlock, positioned: boolean) {
     const task = taskMap.get(block.taskId ?? block.detachedFrom ?? '');
-    const owned = activeTimer?.blockId === block.id && activeTimer.taskId === block.taskId ? activeTimer : null;
-    const trackable = !!task || block.type === 'task';
-    const title = timeBlockTitle(block, task);
+    const owned = activeTimer?.blockId === block.id ? activeTimer : null;
+    const trackable = !!task || block.type === 'task' || !!block.association || !!block.detachedAssociation || measured.has(block.id);
+    const habit = block.association?.kind === 'habit' ? entities?.habits.find(({ id }) => id === block.association?.id) : undefined;
+    const routine = block.association?.kind === 'routine' ? entities?.routines.find(({ id }) => id === block.association?.id) : undefined;
+    const title = timeBlockTitle(block, task, habit?.name ?? routine?.name);
+    const actual = measured.get(block.id);
+    const kind = block.association?.kind === 'habit' ? 'Habit' : block.association?.kind === 'routine' ? 'Routine' :
+      block.detachedAssociation ? 'Detached ' + block.detachedAssociation.kind : block.detachedFrom ? 'Detached from task' : BLOCK_TYPES[block.type];
+    const activeRun = routine && entities?.activeRun?.routineId === routine.id ? entities.activeRun : undefined;
+    const status = activeRun ? activeRun.status === 'paused' ? 'Routine paused' : 'Routine running' :
+      habit?.measurement && habit.eligible && habitQualification(habit.measurement, habit.progress).qualifies ? 'Qualified' :
+      routine?.plannedRun?.status === 'complete' ? 'Completed' : habit?.archivedAt || routine?.archivedAt ? 'Archived' : '';
+    const execution = owned ? owned.isRunning ? 'Running' : 'Paused' : status;
     const time = `${minuteLabel(block.startMinute)}–${minuteLabel(block.endMinute)}`;
+    const tracking = actual ? `${minutes(block.endMinute - block.startMinute)} planned · ${formatDurationSeconds(actual.finalized +
+      (liveBlock && liveBlock.id === block.id ? measuredLive?.live ?? 0 : 0))} measured` : '';
     const clock = blockClockNotice(block);
     const conflict = summary.conflicts.get(block.id);
     const warnings = [
@@ -156,10 +196,11 @@ export function DayTimeline({ onEditTask }: { onEditTask: (task: Task) => void }
         height: (Math.min(end, block.endMinute) - Math.max(start, block.startMinute)) * scale,
         left: `calc(3.5rem + (100% - 3.5rem) * ${slot.lane / slot.lanes})`,
         width: `calc((100% - 3.5rem) / ${slot.lanes} - 3px)` } : undefined}>
-      <button type="button" className="planner-block-open" aria-label={`Edit block ${title}, ${time}${block.detachedFrom ? ', detached from task' : ''}${warnings.length ? ', ' + warnings.join(', ') : ''}`}
+      <button type="button" className="planner-block-open" aria-label={['Edit block ' + title, time, kind, execution, tracking, ...warnings].filter(Boolean).join(', ')}
         onClick={open}>
         <strong>{title}</strong>
-        <span>{time} · {block.detachedFrom ? 'Detached from task' : BLOCK_TYPES[block.type]}{owned && (owned.isRunning ? ' · Running' : ' · Paused')}</span>
+        <span>{time} · {kind}{execution && ' · ' + execution}</span>
+        {tracking && <span>{tracking}</span>}
         {warnings.length > 0 && <span className="planner-conflict-text">{warnings.join(' · ')}</span>}
       </button>
       {trackable && <button type="button" className="btn-icon planner-track-button" aria-label={`Tracking for ${title}, ${time}`}
@@ -195,7 +236,8 @@ export function DayTimeline({ onEditTask }: { onEditTask: (task: Task) => void }
         <div><dt>Available</dt><dd>{minutes(summary.available)}</dd></div>
         <div><dt>Planned work</dt><dd>{minutes(summary.task + summary.general)}</dd></div>
         <div><dt>Reserved</dt><dd>{minutes(summary.reserved)}</dd></div>
-        <div><dt>Tracked on this date</dt><dd>{formatDurationSeconds(logged.tracked + live.tracked)}</dd></div>
+        <div><dt>Task time tracked on this date</dt><dd>{formatDurationSeconds(logged.tracked + live.tracked)}</dd></div>
+        {measured.size > 0 && <div><dt>Measured on shown blocks</dt><dd>{formatDurationSeconds(measuredToday)}</dd></div>}
         <div><dt>Remaining capacity</dt><dd>{minutes(summary.free)}</dd></div>
       </dl>
       {summary.available === null && <p className="planner-help">Availability is unconfigured for this weekday.</p>}
@@ -215,6 +257,9 @@ export function DayTimeline({ onEditTask }: { onEditTask: (task: Task) => void }
         <dl>
           <div><dt>Task work</dt><dd>{minutes(summary.task)}</dd></div>
           <div><dt>General work</dt><dd>{minutes(summary.general)}</dd></div>
+          {(['habit', 'routine'] as const).map((kind) => <div key={kind}><dt>{kind === 'habit' ? 'Planned habits' : 'Planned routines'}</dt>
+            <dd>{minutes(measuredBlocks.filter((block) => block.association?.kind === kind)
+              .reduce((sum, block) => sum + block.endMinute - block.startMinute, 0))}</dd></div>)}
           <div><dt>Calendar occupied</dt><dd>{minutes(summary.occupied)}</dd></div>
           <div><dt>Total reserved on calendar</dt><dd>{minutes(summary.calendarReserved)}</dd></div>
           <div><dt>Outside availability</dt><dd>{minutes(summary.outside)}</dd></div>
@@ -228,6 +273,7 @@ export function DayTimeline({ onEditTask }: { onEditTask: (task: Task) => void }
       </details>
     </section>
     {notice && <p role="alert">{notice}</p>}
+    {historyError && <p role="alert">{historyError}</p>}
     {blocks.length === 0 && <p className="planner-help">No blocks on this day. Add a block or schedule an existing task.</p>}
     {outside > 0 && <p className="planner-help">{outside} {outside === 1 ? 'block extends' : 'blocks extend'} outside the visible hours. See the agenda or show all hours.</p>}
     <button type="button" className="btn btn-secondary planner-hours" onClick={() => setShowAllHours(!showAllHours)}>
@@ -250,8 +296,12 @@ export function DayTimeline({ onEditTask }: { onEditTask: (task: Task) => void }
       <h3>Agenda</h3>
       {blocks.map((block) => card(block, false))}
     </div>}
-    {trackingBlock && <BlockTracking block={trackingBlock} task={taskMap.get(trackingBlock.taskId ?? trackingBlock.detachedFrom ?? '')}
-      onEditTask={onEditTask} onClose={() => setTrackingId(null)} />}
+    {trackingBlock && (trackingBlock.association || trackingBlock.detachedAssociation || byBlock.has(trackingBlock.id) && !trackingBlock.taskId
+      ? <EntityBlockTracking block={trackingBlock} entities={entities} sessions={byBlock.get(trackingBlock.id)}
+        onClose={() => setTrackingId(null)} />
+      : <BlockTracking block={trackingBlock} priorMeasured={measured.get(trackingBlock.id)?.finalized}
+        task={taskMap.get(trackingBlock.taskId ?? trackingBlock.detachedFrom ?? '')}
+        onEditTask={onEditTask} onClose={() => setTrackingId(null)} />)}
     {editor && <TimeBlockEditor date={selectedDate} initialType={editor.type} block={editor.block} onClose={() => setEditor(null)} />}
   </section>;
 }

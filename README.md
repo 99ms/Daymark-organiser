@@ -1,6 +1,8 @@
 # Daymark Organiser
 
-Daymark is a local-first personal productivity manager. Plan your days, schedule work, track time, and review progress across projects, goals, and milestones. Daymark requires no account and keeps your workspace in your browser.
+[![Version v0.4.0-beta.2](https://img.shields.io/badge/version-v0.4.0--beta.2-blue)](CHANGELOG.md#040-beta2---2026-12-07)
+
+Daymark is a local-first personal productivity manager. Plan your days, build habits, run routines, track time, and review progress across projects and goals. Daymark requires no account and keeps your workspace in your browser.
 
 [Open the live application](https://99ms.github.io/Daymark-organiser/)
 
@@ -10,27 +12,33 @@ Create, prioritize, tag, and categorize tasks. Quick Add understands inputs such
 
 ## Daily planning and workload
 
-Day View opens in List mode by default. Switch to Timeline to schedule tasks in one or more blocks or add activities, breaks, and personal time. Block dates and durations are independent of task deadlines and estimates. Move, resize, duplicate, or delete blocks, and use the editor as a keyboard and touch alternative to dragging. Narrow or crowded schedules have a chronological agenda.
+Day View opens in List mode by default. Switch to Timeline to schedule tasks, habits, and routines in one or more blocks, or add activities, breaks, and personal time. Block dates and durations are independent of task deadlines and estimates. Move, resize, duplicate, or delete blocks, and use the editor as a keyboard and touch alternative to dragging. Narrow or crowded schedules have a chronological agenda.
 
 Set weekly availability with split working hours, non-working days, or unconfigured days. The planner shows overlaps, outside-hours work, remaining capacity, and overbooking. Week, Month, and Upcoming views provide longer planning horizons.
 
-## Task timers and Focus Mode
+## Habits and routines
 
-Run one shared task timer across tabs. Start it from a task or a linked Timeline block, then pause, resume, or stop it from the task view or the global timer bar. Timeline and project details distinguish planned work from saved timer sessions.
+Build daily habits, pick specific weekdays, or set a flexible weekly target. Record a completion, an amount, or a duration. Correct past entries, skip a day, schedule a pause, or archive a habit and restore it later. Calendars, heatmaps, streaks, and consistency summaries help you review past activity. Changes to a habit's schedule or measurement preserve its earlier history.
 
-Focus Mode offers 25-minute work and five-minute break presets. Choose an eligible task or open Focus from a linked block to record work on that task. Standalone countdowns are also available. Task-linked work is capped at the saved Focus deadline, breaks add no tracked work, and the next phase starts manually.
+Save routines as ordered steps, with required and optional steps. Use a daily or weekday schedule or start a routine manually. Pause and resume a run, explicitly finish it, and review past outcomes. Link a step to a habit to log progress as part of that run. Each workspace keeps one resumable routine.
+
+## Shared timers and Focus Mode
+
+One timer is shared across tasks, duration habits, and routine steps, including across tabs. Switch owners explicitly and use the global timer bar across views. Start from a linked Timeline block to compare planned and recorded time. A routine block can collect time from multiple steps, and measured routine time is shown separately from estimates.
+
+Focus Mode offers 25-minute work and five-minute break presets. Choose a task, duration habit, or eligible routine step to record work, or use a standalone countdown. Tracked work is capped at the saved Focus deadline, breaks add no tracked work, and the next phase starts manually.
 
 ## Projects, goals, and milestones
 
 - **Projects** group related tasks and show completion, estimated effort, planned work, recorded time, and upcoming milestone deadlines. Edit dates and lifecycle status, archive and restore, or delete the project while keeping associated tasks and their history.
-- **Goals** support manual progress, completed-task count, long-term task completion percentage, tracked time, and completed milestones. Use daily, weekly, monthly, or long-term goals. Link tasks, projects, or recurring series explicitly and exclude individual tasks or occurrences. Existing goals stay manual until you change their tracking method.
+- **Goals** offer nine tracking methods: manual progress, completed tasks, long-term task completion percentage, tracked task time, completed milestones, qualifying habit completions, recorded habit duration, weighted habit consistency, and completed routines. Choose a daily, weekly, monthly, or long-term period where supported. Link the records that count toward each derived goal. Existing goals stay manual until you change their tracking method.
 - **Milestones** belong to a project or goal. Set optional deadlines, complete and reopen them manually, and reorder them with keyboard-accessible controls. Completion is independent of linked tasks and owner status.
 - **Goal history** retains meaningful closed-period results, including the tracking configuration and target at the time. Browse prior results from the Goals view.
 - **Notes** stay in the same local workspace.
 
 ## Overview and personalization
 
-Arrange, resize, and hide Overview widgets. Track active projects, goals, upcoming work, and daily priorities. Top Priorities, Upcoming Schedule, and Overdue Tasks have independent priority filters. Today's Schedule stays hidden until you enable it. Choose Light, Dark, or AMOLED, or create a custom theme in Settings.
+Arrange, resize, and hide Overview widgets. Track active projects, goals, upcoming work, and daily priorities. Top Priorities, Upcoming Schedule, and Overdue Tasks have independent priority filters. Enable Today's Schedule, Today's Habits, Habit Consistency, or Today's Routines whenever you want them. Choose Light, Dark, or AMOLED, or create a custom theme in Settings.
 
 ---
 
@@ -122,18 +130,18 @@ npm run preview
 
 ## 🔐 Data, Privacy & Backups
 
-Daymark stores your workspace locally in your browser using IndexedDB v4. Tasks, notes, planner data, and preferences stay on the device. Browser storage is tied to the site and browser profile, so clearing site data or losing access to that profile can remove your workspace and local snapshots.
+Daymark stores your workspace locally in your browser using IndexedDB v8. Tasks, notes, habits, routines, planner data, goals, and preferences stay on the device. Browser storage is tied to the site and browser profile, so clearing site data or losing access to that profile can remove your workspace and local snapshots.
 
-- **Back up regularly.** In **Settings → Data Resilience & Local Safety**, choose **Export Backup (JSON)** and copy the file somewhere safe. Exports include planner blocks, timer history, projects, goals, milestones, frozen progress, themes, and dashboard preferences. When a timer is running, the export includes a copy of elapsed work without stopping tracking.
-- **Recover from a backup.** **Import Backup JSON** validates the file and replaces the workspace atomically. Daymark keeps five rolling local safety snapshots and saves the outgoing workspace before an import, reset, or snapshot restore. An imported or restored workspace starts without a running task timer or Focus session.
+- **Back up regularly.** In **Settings → Data Resilience & Local Safety**, choose **Export Backup (JSON)** and copy the file somewhere safe. Exports include habit and routine history, planner blocks, timer sessions, projects, goals, milestones, frozen progress, themes, and dashboard preferences. When a timer is running, the export includes a copy of elapsed work without stopping tracking.
+- **Recover from a backup.** **Import Backup JSON** validates the file and replaces the workspace atomically. Daymark keeps five rolling local safety snapshots and saves the outgoing workspace before an import, reset, or snapshot restore. The incoming workspace starts with its timer and Focus session cleared. Active routine runs appear as interrupted history with their recorded outcomes preserved.
 
 ---
 
 ## 🏷️ Beta Status
 
-This build is **v0.4.0-beta.1**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The [changelog](CHANGELOG.md#040-beta1---2026-12-05) covers changes since v0.3.0-beta.2, migration verification, and known limitations.
+This build is **v0.4.0-beta.2**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The [changelog](CHANGELOG.md#040-beta2---2026-12-07) covers the Habits and Routines release, migration verification, and known limitations.
 
-Cross-midnight plans require separate daily blocks. Standalone activity timers, habit and routine tracking, and PWA installation remain deferred.
+Cross-midnight plans require separate daily blocks. Habit timezone migration, standalone activity timers, background notifications, and PWA installation remain deferred. Comprehensive screen-reader and custom-theme contrast testing, broader browser and operating-system coverage, physical sleep, and long-session profiling remain open. Some daylight-saving-time boundaries and transaction failures were tested under simulated conditions. Completion timestamps synthesized by older versions have limited provenance.
 
 ---
 

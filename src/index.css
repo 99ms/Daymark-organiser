@@ -1096,6 +1096,9 @@ input:focus, textarea:focus, select:focus {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .global-timer-bar, .global-timer-bar .animate-pulse {
+    animation: none !important;
+  }
   .day-planner :is(button, input, select, textarea),
   .planner-today-widget button {
     animation: none;
@@ -1225,6 +1228,35 @@ input:focus, textarea:focus, select:focus {
   gap: 1.5rem;
 }
 .overview-widget-grid > .widget-wrapper { min-width: 0; overflow-wrap: anywhere; }
+.widget-edit-bar, .widget-edit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.widget-size-btn:disabled { opacity: .55; cursor: default; }
+:is(.habit-overview-widget, .habit-modal, .management-modal, .widget-edit-bar, .hidden-widgets-panel,
+  .task-timer-controls, .global-timer-bar) :focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+html:not([style*="--accent-primary"]) :is(.habits-view, .habit-modal, .habit-overview-widget, .focus-view, .management-modal, .time-block-editor) {
+  --action-fill: #4f46e5;
+  --action-hover: #4338ca;
+  --control-border: #64748b;
+}
+html:not([style*="--accent-primary"]) :is(.habits-view, .habit-modal, .habit-overview-widget, .focus-view, .management-modal, .time-block-editor) .btn-primary,
+html:not([style*="--accent-primary"]) :is(.widget-size-btn.active, .overview-customization .btn-primary) {
+  background: var(--action-fill, #4f46e5);
+}
+html:not([style*="--accent-primary"]) :is(.habits-view, .habit-modal, .habit-overview-widget, .focus-view, .management-modal, .time-block-editor) .btn-primary:hover {
+  background: var(--action-hover);
+}
+html:not([style*="--accent-primary"]) :is(.habits-view, .habit-modal, .habit-overview-widget, .focus-view, .management-modal, .time-block-editor)
+  :is(input:not([type="checkbox"]), select, textarea) {
+  border-color: var(--control-border);
+}
+html:not([style*="--accent-primary"]) :is(.habits-view, .habit-modal, .habit-overview-widget, .focus-view, .management-modal, .time-block-editor) .btn-secondary {
+  box-shadow: inset 0 0 0 1px var(--control-border);
+}
+@media (prefers-reduced-motion: reduce) {
+  .overview-widget-grid > .widget-wrapper { transition: none; }
+}
 @media (max-width: 768px) {
   .overview-widget-grid > .widget-wrapper { grid-column: span 12 !important; }
 }

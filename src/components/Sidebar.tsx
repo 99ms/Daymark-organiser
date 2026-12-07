@@ -19,6 +19,7 @@ import {
   ChevronRight,
   Flame,
   Clock,
+  ListChecks,
 } from 'lucide-react';
 import { isTaskOverdue } from '../utils/taskUtils';
 import { format } from 'date-fns';
@@ -47,6 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
     { view: 'inbox', label: 'Quick Tasks', icon: <Inbox size={18} />, badge: inboxCount },
     { view: 'projects', label: 'Projects', icon: <FolderKanban size={18} /> },
     { view: 'goals', label: 'Goals', icon: <Target size={18} /> },
+    { view: 'habits', label: 'Habits & Routines', icon: <ListChecks size={18} /> },
     { view: 'notes', label: 'Notes', icon: <FileText size={18} /> },
     { view: 'stats', label: 'Statistics', icon: <BarChart3 size={18} /> },
     { view: 'archive', label: 'Archive', icon: <Archive size={18} /> },

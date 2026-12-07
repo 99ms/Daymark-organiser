@@ -1,8 +1,12 @@
 import { validateGoal, validateProject } from '../utils/projectGoals.ts';
+import { validateHabitData } from './habitBackup.ts';
+import { validateRoutineData } from './routineBackup.ts';
+import { validateMeasuredSessions } from './measuredBackup.ts';
 import type { Goal, Project, RecurringSeries } from '../types/index.ts';
 import { validateAvailability, validateInterval } from '../utils/plannerSchedule.ts';
 import type { TimeBlock } from '../types/index.ts';
-import { validateTimeBlock } from '../utils/timeBlocks.ts';
+import { normalizeBlockLink, validBlockAssociation, validateTimeBlock } from '../utils/timeBlocks.ts';
+import { validateHabitWidgetOptions } from '../utils/overviewWidgets.ts';
 import { migrateSeries, slotId } from '../utils/recurringSeries.ts';
 import { isCalendarDate } from '../utils/taskUtils.ts';
 import type { Task, TimerSession } from '../types';
@@ -146,6 +150,7 @@ export function normalizeWorkspace(value: unknown): WorkspaceData {
       return fields(theme, 'Custom theme', ['name']);
     });
   }
+  if (settings.overviewHabitWidgets !== undefined) validateHabitWidgetOptions(settings.overviewHabitWidgets);
   if (settings.overviewLayout !== undefined) {
     settings.overviewLayout = records(settings.overviewLayout, 'Overview layout')
       .map((widget) => fields(widget, 'Overview widget', [], ['colSpan', 'order']));
@@ -188,20 +193,33 @@ export function normalizeWorkspace(value: unknown): WorkspaceData {
   const definitions = new Map((series as RecurringSeries[]).map((entry) => [entry.id, entry]));
   const nominalSlots = new Set(slots.map(({ id }) => id));
 
+  const categories = records(source.categories, 'Categories').map((item) => fields(item, 'Category', ['name', 'color']));
+  const habitData = validateHabitData(source, new Set(categories.map(({ id }) => id as string)));
+  const routineData = validateRoutineData(source, habitData);
+  const habitIds = new Set(habitData.habits.map(({ id }) => id));
+  const routineIds = new Set(routineData.routines.map(({ id }) => id));
   const timeBlocks = records(source.timeBlocks, 'Time blocks').map((item) => {
     if (typeof item.revision !== 'string' || !item.revision.trim() || !validDate(item.createdAt) ||
       !validDate(item.updatedAt) || item.deleted !== undefined ||
-      (item.detachedFrom !== undefined && (typeof item.detachedFrom !== 'string' || !item.detachedFrom.trim() || item.taskId !== undefined))) {
+      (item.detachedFrom !== undefined && (typeof item.detachedFrom !== 'string' || !item.detachedFrom.trim() ||
+        item.taskId !== undefined || item.association !== undefined || item.detachedAssociation !== undefined)) ||
+      (item.detachedAssociation !== undefined && (!validBlockAssociation(item.detachedAssociation) ||
+        item.detachedAssociation.kind === 'task' || item.association !== undefined || item.taskId !== undefined))) {
       throw new Error('Invalid time block revision or history.');
     }
     const { detachment: _undo, detachedTitleOverride: _override, ...block } = item;
-    validateTimeBlock(block as unknown as TimeBlock, (id) => taskIds.has(id), false);
-    return block as unknown as TimeBlock;
+    const normalized = normalizeBlockLink(block as unknown as TimeBlock);
+    validateTimeBlock(normalized, (id) => taskIds.has(id), false, ({ kind, id }) =>
+      (kind === 'habit' ? habitIds : routineIds).has(id));
+    return normalized;
   });
+  const measuredSessions = validateMeasuredSessions(source.measuredSessions, habitData, routineData,
+    new Set(tasks.flatMap((task) => task.timerSessions?.map(({ id }) => id) ?? [])));
   return {
+    ...habitData, ...routineData, measuredSessions,
     tasks: tasks.map((task) => linked.get(task.id) ?? task), series, slots, timeBlocks,
     priorities: records(source.priorities, 'Priorities').map((item) => fields(item, 'Priority', ['name', 'color'], ['level'])),
-    categories: records(source.categories, 'Categories').map((item) => fields(item, 'Category', ['name', 'color'])),
+    categories,
     projects: projects.map((item) => {
       const project = { createdAt: now, ...optionalText(item, 'Project', ['createdAt']) } as unknown as Project;
       if (project.deadline === '') delete project.deadline;
@@ -214,10 +232,11 @@ export function normalizeWorkspace(value: unknown): WorkspaceData {
       if (goal.associations) {
         const links = goal.associations;
         if ([...links.taskIds, ...links.excludedTaskIds].some((id) => !taskIds.has(id)) ||
+          links.habitIds?.some((id) => !habitIds.has(id)) || links.routineIds?.some((id) => !routineIds.has(id)) ||
           links.projectIds.some((id) => !projectIds.has(id)) || links.series.some((link) => {
             const definition = definitions.get(link.id);
             return !definition || link.from < definition.revisions[0].from || !nominalSlots.has(slotId(link.id, link.from));
-          })) throw new Error('A goal references a missing task, project or series.');
+          })) throw new Error('A goal references a missing task, project, series, habit or routine.');
       }
       return goal;
     }),

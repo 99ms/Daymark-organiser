@@ -2,13 +2,18 @@ import { detachGoalLink, protectedGoalTasks, restoreGoalLink } from './goalTrack
 import type { TimeBlock } from '../types/index.ts';
 import { timeBlockTitle } from './timeBlocks.ts';
 import type { OccurrenceSlot, RecurringSeries } from '../types/index.ts';
-import { getDB, reconcileGoalRecords } from '../services/db.ts';
+import { getDB, goalStores, notifyWorkspaceChange, reconcileGoalRecords } from '../services/db.ts';
 import type { ActiveTimerState, Goal, Task, TimerSession } from '../types';
+import type { MeasuredTimer } from '../types/index.ts';
+import type { MeasuredOwner, MeasuredTarget } from '../types/measuredTime.ts';
+import { canRunMeasured, measuredTimerStores, resolveMeasuredTarget, settleMeasuredTimer, validateMeasuredBlock } from '../services/measuredTimers.ts';
 import {
   ACTIVE_TIMER_STORAGE_KEY,
   parseActiveTimerState,
   settleTaskSegment,
-  timerSegmentId,
+  timerOwner,
+  sameTimerOwner,
+  createFinalizedSession,
 } from './timerUtils.ts';
 
 import type { FocusCommand, FocusWorkflow } from './focusWorkflow.ts';
@@ -27,6 +32,7 @@ export interface StorageNotificationAdapter {
 
 interface TimerStores {
   now?: number;
+  measuredChanged?: boolean;
   getGoals?: () => Promise<Goal[]>;
   saveGoal?: (goal: Goal) => Promise<unknown>;
   getTimeBlock?: (id: string) => Promise<TimeBlock | undefined>;
@@ -46,6 +52,10 @@ interface TimerStores {
   deleteTask: (id: string) => Promise<void>;
   getActiveTimer: () => Promise<ActiveTimerState | null>;
   saveActiveTimer: (state: ActiveTimerState | null) => Promise<void>;
+  resolveMeasured?: (owner: MeasuredOwner, now: number) => Promise<MeasuredTarget | undefined>;
+  canRunMeasured?: (owner: MeasuredOwner, now: number) => Promise<boolean>;
+  settleMeasured?: (timer: MeasuredTimer, now: number) => Promise<void>;
+  validateMeasuredBlock?: (owner: MeasuredOwner, id: string, revision?: string) => Promise<void>;
 }
 
 export interface TransactionalTimerDB {
@@ -147,11 +157,18 @@ export function setDefaultDbGetter(getter: typeof getDB) {
 export const defaultTransactionalTimerDB: TransactionalTimerDB = {
   async runTransaction<T>(operation: (stores: TimerStores) => Promise<T>, generation?: string, requestedTime?: number): Promise<T> {
     const db = await defaultDbGetter();
-    const tx = db.transaction(['tasks', 'settings', 'categories', 'series', 'slots', 'projects', 'timeBlocks', 'goals'], 'readwrite');
+    const tx = db.transaction([...new Set([...goalStores, 'categories', 'series', 'projects', 'timeBlocks', ...measuredTimerStores] as const)], 'readwrite');
     const tasksStore = tx.objectStore('tasks');
     const settingsStore = tx.objectStore('settings');
 
     const stores: TimerStores = {
+      resolveMeasured: (owner, now) => resolveMeasuredTarget(tx, owner, now),
+      validateMeasuredBlock: (owner, id, revision) => validateMeasuredBlock(tx, owner, id, revision),
+      canRunMeasured: (owner, now) => canRunMeasured(tx, owner, now),
+      settleMeasured: async (active, now) => {
+        await settleMeasuredTimer(tx, active, now);
+        stores.measuredChanged = true;
+      },
       getFocus: async (): Promise<FocusWorkflow | null> => {
         const record = await settingsStore.get('focus_workflow');
         return record?.id === 'focus_workflow' ? record.state : null;
@@ -200,7 +217,7 @@ export const defaultTransactionalTimerDB: TransactionalTimerDB = {
         }
       }
       stores.now = requestedTime ?? Date.now();
-      await reconcileGoalRecords(tx, stores.now);
+      await reconcileGoalRecords(tx, stores.now, Infinity, () => { stores.measuredChanged = true; });
       const result = await operation(stores);
       await tx.done;
       return result;
@@ -276,29 +293,50 @@ export class TimerCoordinator {
 
   private async commit<T>(operation: (stores: TimerStores, now: number) => Promise<T>, requestedTime?: number): Promise<T> {
     return this.lock.request(TIMER_COORDINATION_LOCK, async () => {
-      const result = await this.db.runTransaction(async (stores) => {
+      const { result, measured } = await this.db.runTransaction(async (stores) => {
         const now = stores.now ?? requestedTime ?? Date.now();
         await this.reconcileFocus(stores, now);
         const value = await operation(stores, now);
         await this.reconcileFocus(stores, now);
-        return value;
+        return { result: value, measured: stores.measuredChanged };
       }, this.generation, requestedTime);
-      this.notify();
+      this.notify(measured);
       return result;
     });
   }
 
-  private notify() {
+  private notify(measured?: boolean) {
+    if (measured && this.notifications === defaultNotificationAdapter) {
+      notifyWorkspaceChange('habits');
+      return;
+    }
     try {
       this.notifications.setItem(ACTIVE_TIMER_STORAGE_KEY, crypto.randomUUID());
     } catch { /* IndexedDB has already committed. */ }
   }
 
+  private async finishSegment(stores: TimerStores, active: ActiveTimerState, now: number, updatedTasks: Task[]) {
+    if (!active.isRunning) return;
+    if (active.owner) {
+      if (!stores.settleMeasured) throw new Error('Measured timer storage is unavailable.');
+      await stores.settleMeasured(active, now);
+      return;
+    }
+    const task = await stores.getTask(active.taskId);
+    if (!task) return;
+    const updated = this.finalize(task, active, now);
+    if (updated !== task) {
+      await stores.saveTask(updated);
+      updatedTasks.push(updated);
+    }
+  }
+
   async reconcileFocusDeadline(requestedTime?: number): Promise<void> {
     await this.lock.request(TIMER_COORDINATION_LOCK, async () => {
-      const changed = await this.db.runTransaction((stores) =>
-        this.reconcileFocus(stores, stores.now ?? requestedTime ?? Date.now()), this.generation, requestedTime);
-      if (changed) this.notify();
+      const { changed, measured } = await this.db.runTransaction(async (stores) => ({
+        changed: await this.reconcileFocus(stores, stores.now ?? requestedTime ?? Date.now()), measured: stores.measuredChanged,
+      }), this.generation, requestedTime);
+      if (changed || measured) this.notify(measured);
     });
   }
 
@@ -308,19 +346,23 @@ export class TimerCoordinator {
     const task = focus.taskId ? await stores.getTask(focus.taskId) : null;
     const expired = Number.isFinite(now) && focus.status === 'running' && focus.deadline !== null && now >= focus.deadline;
     const active = await stores.getActiveTimer();
+    const selectedRunning = active?.isRunning && (focus.measured ?
+      sameTimerOwner(timerOwner(active), focus.measured.owner) : focus.taskId && active.taskId === focus.taskId);
     let next: FocusWorkflow;
     if (focus.taskId && (!task || task.completed || task.archived || task.recurrenceSkipped)) {
       next = readyFocus(null, focus.phase, 'task-unavailable');
+    } else if (focus.measured && !matchesFocusTimer(active, focus.timer) &&
+      !await stores.resolveMeasured?.(focus.measured.owner, now)) {
+      next = readyFocus(null, focus.phase, 'owner-unavailable');
     } else if ((focus.timer && !matchesFocusTimer(active, focus.timer)) ||
-      (focus.phase === 'break' && focus.status !== 'ready' && focus.taskId &&
-        active?.taskId === focus.taskId && active.isRunning)) {
-      next = readyFocus(focus.taskId, 'work', 'interrupted');
+      (focus.phase === 'break' && focus.status !== 'ready' && selectedRunning)) {
+      next = { ...readyFocus(focus.taskId, 'work', 'interrupted'), measured: focus.measured };
     } else if (expired) {
       if (active && matchesFocusTimer(active, focus.timer)) {
         await this.transitionTimer(stores, 'stop', focusTimerEnd(focus, active, now), active);
       }
       next = { ...(focus.phase === 'work' ? readyFocus(focus.taskId, 'break', 'work-complete')
-        : readyFocus(focus.taskId, 'work', 'break-complete')), blockId: focus.blockId };
+        : readyFocus(focus.taskId, 'work', 'break-complete')), blockId: focus.blockId, blockRevision: focus.blockRevision, measured: focus.measured };
     } else {
       return false;
     }
@@ -332,12 +374,21 @@ export class TimerCoordinator {
     return this.commit(async (stores, now) => {
       const current = await stores.getFocus();
       if ((current?.revision ?? null) !== revision) {
-        if (command.type === 'select' && command.blockId) throw new Error('Focus changed in another tab. Reopen the block and try again.');
+        if ((command.type === 'select' || command.type === 'select-measured') && command.blockId) {
+          throw new Error('Focus changed in another tab. Reopen the block and try again.');
+        }
         return;
       }
       const focus = current ?? readyFocus();
       let next: FocusWorkflow;
-      if (command.type === 'select') {
+      if (command.type === 'select-measured') {
+        if (focus.status !== 'ready') throw new Error('Stop the current Focus phase before selecting a different owner.');
+        const measured = await stores.resolveMeasured?.(command.owner, now);
+        if (!measured) throw new Error('This owner is unavailable for Focus.');
+        if (command.blockId) await stores.validateMeasuredBlock?.(command.owner, command.blockId, command.blockRevision);
+        next = { ...readyFocus(), measured: { ...measured, blockId: command.blockId },
+          blockId: command.blockId, blockRevision: command.blockRevision };
+      } else if (command.type === 'select') {
         if (focus.status !== 'ready') {
           if (command.blockId && focus.taskId === command.taskId &&
             (focus.blockId ?? focus.timer?.blockId) === command.blockId) return;
@@ -351,16 +402,24 @@ export class TimerCoordinator {
       } else if (command.type === 'start') {
         if (focus.status === 'running') return;
         let timer = null;
-        if (focus.phase === 'work' && focus.taskId) {
+        if (focus.phase === 'work' && focus.measured) {
+          const running = await stores.getActiveTimer();
+          const adoptedBlock = running?.owner && sameTimerOwner(running.owner, focus.measured.owner) ? running.blockId : undefined;
+          const blockId = focus.blockId ?? adoptedBlock;
+          timer = focus.timer
+            ? (await this.transitionTimer(stores, 'resume', now, focus.timer)).activeTimer
+            : (await this.startMeasuredTimer(stores, focus.measured.owner, now, command.expectedTimer, command.confirmAttribution,
+                blockId ? { id: blockId, revision: focus.blockRevision } : undefined)).activeTimer;
+        } else if (focus.phase === 'work' && focus.taskId) {
           timer = focus.timer
             ? (await this.transitionTimer(stores, 'resume', now, focus.timer)).activeTimer
             : (await this.startTaskTimer(stores, focus.taskId, now, focus.blockId,
                 command.expectedTimer, command.confirmAttribution)).activeTimer;
-        } else if (focus.phase === 'break' && focus.taskId) {
+        } else if (focus.phase === 'break' && (focus.taskId || focus.measured)) {
           const active = await stores.getActiveTimer();
           // A standalone timer for the selected task belongs to its own workflow.
-          if (active?.isRunning && active.taskId === focus.taskId) {
-            throw new Error('Pause or stop the selected task timer before starting a break.');
+          if (active?.isRunning && (focus.measured ? sameTimerOwner(timerOwner(active), focus.measured.owner) : active.taskId === focus.taskId)) {
+            throw new Error('Pause or stop the selected timer before starting a break.');
           }
         }
         next = { ...focus, blockId: focus.blockId ?? timer?.blockId, status: 'running', deadline: now + focus.remainingMs, timer, notice: undefined };
@@ -371,7 +430,8 @@ export class TimerCoordinator {
         next = { ...focus, status: 'paused', deadline: null, remainingMs: remainingFocusMs(focus, now), timer };
       } else {
         if (focus.timer) await this.transitionTimer(stores, 'stop', now, focus.timer);
-        next = { ...readyFocus(focus.taskId, command.type === 'preset' ? command.phase : focus.phase), blockId: focus.blockId };
+        next = { ...readyFocus(focus.taskId, command.type === 'preset' ? command.phase : focus.phase),
+          blockId: focus.blockId, blockRevision: focus.blockRevision, measured: focus.measured };
       }
       await stores.saveFocus({ ...next, revision: crypto.randomUUID() });
     }, requestedTime);
@@ -385,8 +445,39 @@ export class TimerCoordinator {
     return settleTaskSegment(task, active, now);
   }
 
-  startTimer(taskId: string, requestedTime?: number): Promise<MutationResult> {
-    return this.commit((stores, now) => this.startTaskTimer(stores, taskId, now), requestedTime);
+  startTimer(taskId: string, requestedTime?: number, expected?: ActiveTimerState | null, confirmed = false): Promise<MutationResult> {
+    return this.commit((stores, now) => this.startTaskTimer(stores, taskId, now, undefined, expected, confirmed), requestedTime);
+  }
+
+  startMeasured(owner: MeasuredOwner, expected: ActiveTimerState | null, confirmed: boolean, requestedTime?: number,
+    block?: { id: string; revision: string }) {
+    return this.commit((stores, now) => this.startMeasuredTimer(stores, owner, now, expected, confirmed, block), requestedTime);
+  }
+
+  private async startMeasuredTimer(stores: TimerStores, owner: MeasuredOwner, now: number,
+    expected?: ActiveTimerState | null, confirmed = false, block?: { id: string; revision?: string }): Promise<MutationResult> {
+    const target = await stores.resolveMeasured?.(owner, now);
+    if (!target || !await stores.canRunMeasured?.(owner, now)) throw new Error('This owner is unavailable for timing.');
+    if (block) await stores.validateMeasuredBlock?.(owner, block.id, block.revision);
+    const current = await stores.getActiveTimer();
+    const same = current && sameTimerOwner(timerOwner(current), owner) && current.blockId === block?.id;
+    this.checkSwitch(current, expected, confirmed, Boolean(current && !same), 'This timer');
+    if (same && current.isRunning) return { activeTimer: current, updatedTasks: [] };
+    if (same) return this.transitionTimer(stores, 'resume', now, current);
+    const updatedTasks: Task[] = [];
+    if (current) await this.finishSegment(stores, current, now, updatedTasks);
+    const activeTimer = { ...target, ...(block ? { blockId: block.id } : {}),
+      startTime: new Date(now).toISOString(), isRunning: true, sessionId: crypto.randomUUID() };
+    await stores.saveActiveTimer(activeTimer);
+    return { activeTimer, updatedTasks };
+  }
+
+  private checkSwitch(current: ActiveTimerState | null, expected: ActiveTimerState | null | undefined,
+    confirmed: boolean, switching: boolean, label: string) {
+    if (expected !== undefined && (expected ? !matchesFocusTimer(current, expected) : current !== null)) {
+      throw new Error('The active timer changed. Check it before starting again.');
+    }
+    if (switching && (!confirmed || !expected)) throw new Error('Confirm the change from the current owner. ' + label + ' will start after confirmation.');
   }
 
   startBlockTimer(taskId: string, blockId: string, blockRevision: string,
@@ -408,6 +499,8 @@ export class TimerCoordinator {
     if (!task || task.completed || task.archived || task.recurrenceSkipped) throw new Error('Task is unavailable for tracking');
     const current = await stores.getActiveTimer();
     const updatedTasks: Task[] = [];
+    this.checkSwitch(current, expected, confirmed, Boolean(current && current.taskId !== taskId &&
+      (current.owner || (!blockId && expected !== undefined))), 'The task timer');
     if (blockId) {
       await this.validateBlock(stores, taskId, blockId);
       // An expired matched Focus segment may already have settled in the preflight.
@@ -421,14 +514,7 @@ export class TimerCoordinator {
     if (current?.taskId === taskId && current.isRunning && (!blockId || current.blockId === blockId)) {
       return { activeTimer: current, updatedTasks };
     }
-    if (current?.isRunning) {
-      const previous = await stores.getTask(current.taskId);
-      if (previous) {
-        const updated = this.finalize(previous, current, now);
-        await stores.saveTask(updated);
-        updatedTasks.push(updated);
-      }
-    }
+    if (current?.isRunning) await this.finishSegment(stores, current, now, updatedTasks);
     const activeTimer = { taskId, startTime: new Date(now).toISOString(), isRunning: true, sessionId: crypto.randomUUID(), ...(blockId ? { blockId } : {}) };
     await stores.saveActiveTimer(activeTimer);
     return { activeTimer, updatedTasks };
@@ -468,9 +554,23 @@ export class TimerCoordinator {
   ): Promise<MutationResult> {
     const current = await stores.getActiveTimer();
     const updatedTasks: Task[] = [];
-    if (!current || (expected && (current.taskId !== expected.taskId ||
-      current.isRunning !== expected.isRunning || timerSegmentId(current) !== timerSegmentId(expected)))) {
+    if (!current || (expected && !matchesFocusTimer(current, expected))) {
       return { activeTimer: current, updatedTasks };
+    }
+    if (current.owner) {
+      if ((action === 'pause' && !current.isRunning) || (action === 'resume' && current.isRunning)) {
+        return { activeTimer: current, updatedTasks };
+      }
+      if (action === 'resume' && !await stores.canRunMeasured?.(current.owner, now)) {
+        throw new Error('This owner is unavailable for timing. You can stop the paused timer.');
+      }
+      if (action === 'resume' && current.blockId) await stores.validateMeasuredBlock?.(current.owner, current.blockId);
+      await this.finishSegment(stores, current, now, updatedTasks);
+      const activeTimer = action === 'stop' ? null : { ...current, pausedByRoutine: undefined,
+        trackedSeconds: (current.trackedSeconds ?? 0) + (createFinalizedSession(current, now)?.durationSeconds ?? 0),
+        startTime: new Date(now).toISOString(), isRunning: action === 'resume', sessionId: crypto.randomUUID() };
+      await stores.saveActiveTimer(activeTimer);
+      return { activeTimer, updatedTasks };
     }
     const task = await stores.getTask(current.taskId);
     if (!task || task.completed || task.archived || task.recurrenceSkipped) {
@@ -645,6 +745,7 @@ export class TimerCoordinator {
     return this.commit(async (stores) => {
       const activeTimer = await stores.getActiveTimer();
       if (!activeTimer) return null;
+      if (activeTimer.owner) return activeTimer;
       const task = await stores.getTask(activeTimer.taskId);
       if (task && !task.completed && !task.archived && !task.recurrenceSkipped) {
         if (!activeTimer.blockId) return activeTimer;

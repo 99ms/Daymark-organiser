@@ -1,10 +1,27 @@
 import type { Task, ActiveTimerState, TimerSession } from '../types';
+import type { MeasuredOwner, TimerOwner } from '../types/measuredTime.ts';
 
 export const ACTIVE_TIMER_STORAGE_KEY = 'daymark_active_task_timer';
 export function timerSegmentId(state: ActiveTimerState): string {
   return state.sessionId ?? 'legacy:' + JSON.stringify([state.taskId, state.startTime, state.isRunning]);
 }
 
+export function timerOwner(state: ActiveTimerState): TimerOwner {
+  return state.owner ?? { kind: 'task', taskId: state.taskId };
+}
+
+export function sameTimerOwner(a: TimerOwner, b: TimerOwner) {
+  if (a.kind === 'task') return b.kind === 'task' && a.taskId === b.taskId;
+  if (a.kind === 'habit') return b.kind === 'habit' && a.habitId === b.habitId;
+  return b.kind === 'routine-step' && a.runId === b.runId && a.stepId === b.stepId;
+}
+
+export function validMeasuredOwner(value: unknown): value is MeasuredOwner {
+  if (!value || typeof value !== 'object') return false;
+  const owner = value as Record<string, unknown>;
+  const id = (input: unknown) => typeof input === 'string' && input.trim().length > 0 && input.length <= 200;
+  return owner.kind === 'habit' ? id(owner.habitId) : owner.kind === 'routine-step' && id(owner.runId) && id(owner.stepId);
+}
 
 /**
  * Parses raw JSON string into a validated ActiveTimerState, or null if invalid.
@@ -13,8 +30,23 @@ export function parseActiveTimerState(rawJson: string | null): ActiveTimerState 
   if (!rawJson) return null;
   try {
     const parsed = JSON.parse(rawJson);
+    if (parsed && validMeasuredOwner(parsed.owner) && parsed.taskId === undefined &&
+      typeof parsed.startTime === 'string' && Number.isFinite(Date.parse(parsed.startTime)) &&
+      typeof parsed.isRunning === 'boolean' && typeof parsed.sessionId === 'string' && parsed.sessionId.trim() &&
+      typeof parsed.label === 'string' && parsed.label.trim()) {
+      return {
+        owner: parsed.owner, label: parsed.label, startTime: parsed.startTime, isRunning: parsed.isRunning, sessionId: parsed.sessionId,
+        ...(typeof parsed.context === 'string' ? { context: parsed.context } : {}),
+        ...(typeof parsed.habitId === 'string' && parsed.habitId.trim() ? { habitId: parsed.habitId } : {}),
+        ...(typeof parsed.blockId === 'string' && parsed.blockId.trim() ? { blockId: parsed.blockId } : {}),
+        ...(Number.isSafeInteger(parsed.targetSeconds) && parsed.targetSeconds > 0 ? { targetSeconds: parsed.targetSeconds } : {}),
+        ...(Number.isSafeInteger(parsed.trackedSeconds) && parsed.trackedSeconds > 0 ? { trackedSeconds: parsed.trackedSeconds } : {}),
+        ...(parsed.owner.kind === 'routine-step' && !parsed.isRunning && parsed.pausedByRoutine === true ? { pausedByRoutine: true } : {}),
+      };
+    }
     if (
       parsed &&
+      parsed.owner === undefined &&
       typeof parsed.taskId === 'string' &&
       parsed.taskId.trim().length > 0 &&
       typeof parsed.startTime === 'string' &&

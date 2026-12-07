@@ -1,4 +1,5 @@
 import type { ActiveTimerState, Task, TimeBlock, TimerSession } from '../types/index.ts';
+import type { MeasuredSession } from '../types/measuredTime.ts';
 import { createFinalizedSession, getFinalizedTrackedSeconds } from './timerUtils.ts';
 
 export function distinctSessions(task: Pick<Task, 'timerSessions'>): TimerSession[] {
@@ -80,4 +81,19 @@ export function dailyTrackedTime(tasks: Task[], blocks: TimeBlock[], date: Date,
     }
   }
   return { tracked, onDayBlocks, otherBlocks, unattributed, onDayBlocksAllDates, hasUndatedHistory };
+}
+
+export function measuredBlockTime(block: TimeBlock, sessions: readonly MeasuredSession[], active: ActiveTimerState | null, now: number) {
+  const saved = new Map(sessions.filter(({ blockId }) => blockId === block.id).map((session) => [session.id, session]));
+  const finalized = [...saved.values()].reduce((total, session) => total + session.durationSeconds, 0);
+  const segment = active?.owner && active.blockId === block.id ? createFinalizedSession(active, now) : null;
+  const live = segment && !saved.has(segment.id) ? segment.durationSeconds : 0;
+  const start = Date.parse(block.localDate + 'T00:00:00');
+  const nextDate = new Date(Date.parse(block.localDate + 'T00:00:00Z') + 86_400_000).toISOString().split('T')[0];
+  const end = Date.parse(nextDate + 'T00:00:00');
+  const onDate = [...saved.values()].reduce((total, session) => total + sessionSecondsInDay(session, start, end), 0) +
+    (segment && live ? sessionSecondsInDay(segment, start, end) : 0);
+  const planned = (block.endMinute - block.startMinute) * 60;
+  const actual = finalized + live;
+  return { planned, finalized, live, actual, onDate, remaining: Math.max(0, planned - actual), overtime: Math.max(0, actual - planned) };
 }

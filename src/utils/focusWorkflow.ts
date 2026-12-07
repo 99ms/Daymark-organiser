@@ -1,22 +1,26 @@
 import type { ActiveTimerState } from '../types';
-import { timerSegmentId } from './timerUtils.ts';
+import type { MeasuredTarget } from '../types/measuredTime.ts';
+import { sameTimerOwner, timerOwner, timerSegmentId } from './timerUtils.ts';
 
 export type FocusPhase = 'work' | 'break';
 
 export interface FocusWorkflow {
   revision: string;
   taskId: string | null;
+  measured?: MeasuredTarget;
   blockId?: string;
+  blockRevision?: string;
   phase: FocusPhase;
   status: 'ready' | 'running' | 'paused';
   remainingMs: number;
   deadline: number | null;
   timer: ActiveTimerState | null;
-  notice?: 'work-complete' | 'break-complete' | 'interrupted' | 'task-unavailable';
+  notice?: 'work-complete' | 'break-complete' | 'interrupted' | 'task-unavailable' | 'owner-unavailable';
 }
 
 export type FocusCommand =
   | { type: 'select'; taskId: string | null; blockId?: string; blockRevision?: string }
+  | { type: 'select-measured'; owner: MeasuredTarget['owner']; blockId?: string; blockRevision?: string }
   | { type: 'preset'; phase: FocusPhase }
   | { type: 'start'; expectedTimer?: ActiveTimerState | null; confirmAttribution?: boolean }
   | { type: 'pause' | 'stop' | 'reset' };
@@ -29,7 +33,7 @@ export function readyFocus(taskId: string | null = null, phase: FocusPhase = 'wo
 }
 
 export function matchesFocusTimer(current: ActiveTimerState | null, expected: ActiveTimerState | null): boolean {
-  return !!current && !!expected && current.taskId === expected.taskId && current.isRunning === expected.isRunning
+  return !!current && !!expected && sameTimerOwner(timerOwner(current), timerOwner(expected)) && current.isRunning === expected.isRunning
     && timerSegmentId(current) === timerSegmentId(expected);
 }
 

@@ -8,6 +8,7 @@ export type ViewMode =
   | 'inbox'
   | 'projects'
   | 'goals'
+  | 'habits'
   | 'notes'
   | 'stats'
   | 'focus'
@@ -44,13 +45,21 @@ export interface TimerSession {
   durationSeconds: number; // accumulated elapsed seconds for this closed session
 }
 
-export interface ActiveTimerState {
-  blockId?: string;
-  taskId: string;
+import type { MeasuredTarget } from './measuredTime.ts';
+
+interface TimerSegment {
   startTime: string; // ISO 8601 string of current running segment
   isRunning: boolean;
   sessionId?: string; // Stable session identifier for idempotency across retries
 }
+
+export type MeasuredTimer = TimerSegment & MeasuredTarget & {
+  taskId?: never;
+  pausedByRoutine?: true;
+  trackedSeconds?: number;
+};
+export type TaskTimer = TimerSegment & { taskId: string; blockId?: string; owner?: never };
+export type ActiveTimerState = TaskTimer | MeasuredTimer;
 
 export interface Task {
   id: string;
@@ -135,7 +144,8 @@ export interface Project {
   createdAt: string;
 }
 
-export type GoalMethod = 'manual' | 'task-count' | 'completion-percent' | 'tracked-time' | 'milestone-count';
+export type GoalMethod = 'manual' | 'task-count' | 'completion-percent' | 'tracked-time' | 'milestone-count'
+  | 'habit-completions' | 'habit-duration' | 'habit-consistency' | 'routine-completions';
 
 export interface GoalConfiguration {
   type: 'daily' | 'weekly' | 'monthly' | 'long-term';
@@ -148,6 +158,8 @@ export interface GoalConfiguration {
 }
 
 export interface GoalAssociations {
+  habitIds?: string[];
+  routineIds?: string[];
   taskIds: string[];
   projectIds: string[];
   series: { id: string; from: string }[];
@@ -173,6 +185,8 @@ export interface GoalSummary {
   achieved: boolean;
   eligible?: number;
   completed?: number;
+  unavailable?: true;
+  sources?: { kind: 'habit' | 'routine'; id: string; label: string }[];
   reason: 'period-end' | 'configuration-change';
 }
 
@@ -251,6 +265,14 @@ export interface DaysToEvent {
   targetDate: string; // YYYY-MM-DD
 }
 
+export type HabitWidgetKind = 'todays-habits' | 'habit-consistency' | 'todays-routines';
+export interface HabitWidgetOptions {
+  limit: number;
+  completed: boolean;
+  compact: boolean;
+  categoryId: string;
+}
+
 export interface UserSettings {
   dayViewMode?: 'list' | 'timeline';
   weeklyAvailability?: WeeklyAvailability;
@@ -265,6 +287,7 @@ export interface UserSettings {
   defaultPriorityId: string;
   notificationsEnabled: boolean;
   overviewLayout?: OverviewWidgetConfig[];
+  overviewHabitWidgets?: Partial<Record<HabitWidgetKind, Partial<HabitWidgetOptions>>>;
   customThemes?: CustomTheme[];
   activeCustomThemeId?: string | null;
   showHeatmapInStats?: boolean;
@@ -316,10 +339,14 @@ export interface OccurrenceSlot {
   missed?: RecurrenceRule['missed'];
 }
 export type TimeBlockType = 'task' | 'activity' | 'break' | 'personal';
+export type EntityBlockAssociation = { kind: 'habit' | 'routine'; id: string };
+export type EntityDestination = EntityBlockAssociation & { section?: 'history' | 'execution' };
+export type BlockAssociation = { kind: 'task'; id: string } | EntityBlockAssociation;
 
 export interface TimeBlockDraft {
   type: TimeBlockType;
   taskId?: string;
+  association?: BlockAssociation;
   localDate: string;
   startMinute: number;
   endMinute: number;
@@ -333,6 +360,7 @@ export interface TimeBlock extends TimeBlockDraft {
   createdAt: string;
   updatedAt: string;
   detachedFrom?: string;
+  detachedAssociation?: EntityBlockAssociation;
   detachment?: string;
   detachedTitleOverride?: string;
   deleted?: string;

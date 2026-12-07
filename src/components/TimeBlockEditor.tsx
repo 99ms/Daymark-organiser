@@ -1,9 +1,10 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import type { TimeBlock, TimeBlockDraft, TimeBlockType } from '../types';
+import type { EntityBlockAssociation, TimeBlock, TimeBlockDraft, TimeBlockType } from '../types';
 import { useOrganiser } from '../context/useOrganiser';
 import { useModalFocus } from '../utils/useModalFocus';
 import { BLOCK_TYPES, blockClockNotice, minuteLabel, parseBlockTime } from '../utils/timeBlocks';
+import { usePlannerEntities } from '../utils/usePlannerEntities';
 
 interface Props {
   date: string;
@@ -13,7 +14,7 @@ interface Props {
 }
 
 export function TimeBlockEditor({ date, initialType, block, onClose }: Props) {
-  const { tasks, saveTimeBlock, deleteTimeBlock } = useOrganiser();
+  const { tasks, saveTimeBlock, deleteTimeBlock, workspaceGeneration } = useOrganiser();
   const id = useId();
   const initialFocus = useRef<HTMLSelectElement>(null);
   const dateField = useRef<HTMLInputElement>(null);
@@ -21,6 +22,8 @@ export function TimeBlockEditor({ date, initialType, block, onClose }: Props) {
   const [duplicate, setDuplicate] = useState(false);
   const [type, setType] = useState(block?.type ?? initialType);
   const [taskId, setTaskId] = useState(block?.taskId ?? '');
+  const [association, setAssociation] = useState(block?.association);
+  const [entityKind, setEntityKind] = useState<'habit' | 'routine' | ''>(block?.association?.kind === 'task' ? '' : block?.association?.kind ?? '');
   const [search, setSearch] = useState('');
   const [title, setTitle] = useState(block?.title ?? '');
   const [localDate, setLocalDate] = useState(block?.localDate ?? date);
@@ -29,12 +32,20 @@ export function TimeBlockEditor({ date, initialType, block, onClose }: Props) {
   const [notes, setNotes] = useState(block?.notes ?? '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const canLinkEntity = type === 'activity' || type === 'personal';
+  const { entities, error: entityError } = usePlannerEntities(workspaceGeneration, entityKind && localDate ? localDate : undefined);
+  const habit = entities?.habits.find(({ id }) => entityKind === 'habit' && id === association?.id);
+  const routine = entities?.routines.find(({ id }) => entityKind === 'routine' && id === association?.id);
+  const estimated = routine?.steps.reduce((sum, step) => sum + (step.estimatedSeconds ?? 0), 0);
+  const missing = routine?.steps.filter(({ estimatedSeconds }) => !estimatedSeconds).length ?? 0;
+  const suggestion = habit?.remaining ?? (estimated ? Math.ceil(estimated / 60) : undefined);
   const choices = useMemo(() => tasks.filter((task) =>
     task.id === taskId || (!task.archived && !task.completed && task.title.toLowerCase().includes(search.trim().toLowerCase())),
   ), [tasks, search, taskId]);
 
   const draft: TimeBlockDraft = {
-    type, taskId: type === 'task' ? taskId : undefined, title, localDate, startMinute: parseBlockTime(start),
+    type, taskId: type === 'task' ? taskId : undefined, association: canLinkEntity && entityKind ? association : undefined,
+    title, localDate, startMinute: parseBlockTime(start),
     endMinute: parseBlockTime(end), notes,
   };
   const clock = blockClockNotice(draft);
@@ -85,8 +96,30 @@ export function TimeBlockEditor({ date, initialType, block, onClose }: Props) {
               </select>
             </label>
           </>}
-          <label>{type === 'task' ? 'Title override (optional)' : 'Title'}
-            <input disabled={duplicate} required={type !== 'task'} value={title} onChange={(event) => setTitle(event.target.value)} />
+          {canLinkEntity && <>
+            <label>Linked entity<select aria-label="Linked entity" value={entityKind} disabled={duplicate}
+              onChange={(event) => { setEntityKind(event.target.value as EntityBlockAssociation['kind'] | ''); setAssociation(undefined); }}>
+              <option value="">No linked entity</option><option value="habit">Habit</option><option value="routine">Routine</option>
+            </select></label>
+            {entityKind && <label>{entityKind === 'habit' ? 'Habit' : 'Routine'}
+              <select aria-label={entityKind === 'habit' ? 'Habit' : 'Routine'} required disabled={duplicate}
+                value={association?.id ?? ''} onChange={(event) => setAssociation(event.target.value
+                  ? { kind: entityKind, id: event.target.value } : undefined)}>
+                <option value="">Choose {entityKind === 'habit' ? 'a habit' : 'a routine'}</option>
+                {(entityKind === 'habit' ? entities?.habits : entities?.routines)?.filter((entity) =>
+                  entity.id === association?.id || (!entity.archivedAt && (!('eligible' in entity) || entity.eligible))).map(({ id, name, archivedAt }) =>
+                  <option key={id} value={id}>{name}{archivedAt ? ' (archived)' : ''}</option>)}
+              </select>
+            </label>}
+            {entityKind && entityError && <p role="alert">{entityError}</p>}
+            {routine && missing > 0 && <p className="planner-help">{missing} {missing === 1 ? 'step has' : 'steps have'} no estimate.</p>}
+            {suggestion !== undefined && suggestion > 0 && <button type="button" className="btn btn-secondary" onClick={() => {
+              const from = parseBlockTime(start);
+              if (Number.isFinite(from) && from < 1440) setEnd(minuteLabel(Math.min(1440, from + suggestion)));
+            }}>Use suggested {suggestion} min</button>}
+          </>}
+          <label>{type === 'task' || draft.association ? 'Title override (optional)' : 'Title'}
+            <input disabled={duplicate} required={type !== 'task' && !draft.association} value={title} onChange={(event) => setTitle(event.target.value)} />
           </label>
           <div className="planner-time-fields">
             <label>Planning date<input ref={dateField} type="date" required value={localDate} onChange={(event) => setLocalDate(event.target.value)} /></label>
@@ -101,6 +134,8 @@ export function TimeBlockEditor({ date, initialType, block, onClose }: Props) {
             {block && !duplicate && <button type="button" className="btn btn-secondary" disabled={saving} onClick={() => {
               setType(block.type);
               setTaskId(block.taskId ?? '');
+              setAssociation(block.association);
+              setEntityKind(block.association?.kind === 'task' ? '' : block.association?.kind ?? '');
               setTitle(block.title ?? '');
               setNotes(block.notes ?? '');
               setSearch('');

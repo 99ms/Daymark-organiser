@@ -9,13 +9,51 @@ import {
   initializeDatabaseWithSeedData, readWorkspaceSnapshot, replaceWorkspace, writeWorkspaceRecord, writeCategory, patchWorkspaceSettings, writeTimeBlock, writeProject, writeGoal, writeMilestones, rolloverManualGoals, reconcileGoals, patchNoteText,
 } from '../services/db.ts';
 import { TimerCoordinator, setDefaultDbGetter } from './timerCoordinator.ts';
+import { readHabitDashboard, readHabitDefinitions, readHabitHistory, writeHabit, type HabitOperation } from '../services/habits.ts';
+import { habitDayState, nextPinnedDay, resolveHabitVersion } from './habitSchedule.ts';
+import { readRoutineDashboard, readRoutineOverview, writeRoutine, type RoutineOperation } from '../services/routines.ts';
+import type { RoutineRun, RoutineTemplate } from '../types/routines.ts';
+import { parseActiveTimerState, timerOwner, timerSegmentId } from './timerUtils.ts';
+import { measuredDayParts } from './measuredTime.ts';
+import { SAMPLE_TASKS } from '../services/sampleData.ts';
+import { measuredBlockTime } from './plannerTracking.ts';
+import { measureSchedule } from './plannerSchedule.ts';
+import { mergeOverviewLayout } from './overviewWidgets.ts';
+import { overviewBinaryReceipt, overviewHabitConsistency, overviewHabitsToday } from './overviewHabitSummaries.ts';
+import { routineMeasuredSeconds } from './routineSchedule.ts';
 
 type Database = NonNullable<Parameters<typeof readWorkspaceSnapshot>[0]>;
 
+type CompositeKey = (string | [])[];
+class TestKeyRange {
+  readonly lower: CompositeKey;
+  readonly upper: CompositeKey;
+  private constructor(lower: CompositeKey, upper: CompositeKey) { this.lower = lower; this.upper = upper; }
+  static bound(lower: CompositeKey, upper: CompositeKey) { return new TestKeyRange(lower, upper); }
+  includes(key: CompositeKey) { return compareKeys(key, this.lower) >= 0 && compareKeys(key, this.upper) <= 0; }
+}
+function compareKeys(a: CompositeKey, b: CompositeKey) {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (Array.isArray(a[i])) return Array.isArray(b[i]) ? 0 : 1;
+    if (Array.isArray(b[i])) return -1;
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  }
+  return a.length - b.length;
+}
+Object.defineProperty(globalThis, 'IDBKeyRange', { value: TestKeyRange, configurable: true });
+
 /** Transaction harness with isolated staging and a queue shared by simulated connections. */
 function database() {
-  type Row = { id: string };
+  type Row = { id: string; habitId?: string; effectiveDate?: string; startDate?: string; localDate?: string; categoryId?: string;
+    activeKey?: string; scheduledKey?: string; routineId?: string; blockId?: string; association?: { kind: string; id: string } };
   const stores = new Map<string, Map<string, Row>>();
+  function entryKey(name: string, row: Row): string | string[] {
+    if (name === 'habitVersions') return [row.habitId!, row.effectiveDate!];
+    if (name === 'habitPauses') return [row.habitId!, row.startDate!];
+    if (name === 'habitEntries') return [row.habitId!, row.localDate!];
+    return row.id;
+  }
+  const storageKey = (key: string | string[]) => typeof key === 'string' ? key : JSON.stringify(key);
   let queue = Promise.resolve();
   let failedStore: string | undefined;
   const db = {
@@ -56,19 +94,55 @@ function database() {
             scheduleCommit();
             return operation(data);
           }
+          const matching = (data: Map<string, Row>, range?: TestKeyRange) => [...data.values()]
+            .filter((row) => !range || range.includes(entryKey(name, row) as string[]));
+          const indexed = (data: Map<string, Row>, index: string, key: string | string[]) => [...data.values()].filter((row) => {
+            if (index === 'by-entity') return JSON.stringify([row.association?.kind, row.association?.id]) === JSON.stringify(key);
+            if (index === 'by-block') return row.blockId === key;
+            if (index === 'by-date') return row.localDate === key;
+            if (index === 'by-entry') return JSON.stringify([row.habitId, row.localDate]) === JSON.stringify(key);
+            if (index === 'by-category') return row.categoryId === key;
+            if (index === 'by-active') return row.activeKey === key;
+            if (index === 'by-slot') return row.scheduledKey === key;
+            if (index === 'by-routine') return row.routineId === key;
+            return row.habitId === key;
+          });
+          const write = (entry: Row, add: boolean) => access((data) => {
+            if (failedStore === name) {
+              failedStore = undefined;
+              throw new Error('Injected write failure');
+            }
+            const key = storageKey(entryKey(name, entry));
+            if (add && data.has(key)) throw new Error('Duplicate index key');
+            if (name === 'routineRuns' && [...data.values()].some((other) => other.id !== entry.id &&
+              ((entry.activeKey && other.activeKey === entry.activeKey) || (entry.scheduledKey && other.scheduledKey === entry.scheduledKey)))) {
+              throw new Error('Duplicate routine index key');
+            }
+            data.set(key, structuredClone(entry));
+          });
           return {
-            get: (id: string) => access((data) => structuredClone(data.get(id))),
-            getAll: () => access((data) => structuredClone([...data.values()])),
-                count: () => access((data) => data.size),
-            clear: () => access((data) => data.clear()),
-            delete: (id: string) => access((data) => data.delete(id)),
-            put: (entry: Row) => access((data) => {
-              if (failedStore === name) {
-                failedStore = undefined;
-                throw new Error('Injected write failure');
-              }
-              data.set(entry.id, structuredClone(entry));
+            get: (id: string | string[]) => access((data) => structuredClone(data.get(storageKey(id)))),
+            getAll: (range?: TestKeyRange) => access((data) => structuredClone(matching(data, range))),
+            index: (index: string) => ({
+              getAll: (id: string | string[]) => access((data) => structuredClone(indexed(data, index, id))),
+              get: (id: string | string[]) => access((data) => structuredClone(indexed(data, index, id)[0])),
             }),
+            openCursor: (range: TestKeyRange) => access((data) => {
+              const row = matching(data, range).sort((a, b) =>
+                compareKeys(entryKey(name, a) as string[], entryKey(name, b) as string[])).at(-1);
+              return row ? { value: structuredClone(row) } : null;
+            }),
+            count: (range?: TestKeyRange) => access((data) => matching(data, range).length),
+            clear: () => access((data) => data.clear()),
+            delete: (id: string | string[] | TestKeyRange) => access((data) => {
+              if (id instanceof TestKeyRange) {
+                for (const row of matching(data, id)) data.delete(storageKey(entryKey(name, row)));
+              } else {
+                data.delete(storageKey(id));
+              }
+            }),
+            put: (entry: Row) => write(entry, false),
+            add: (entry: Row) => write(entry, true),
           };
         },
       };
@@ -83,6 +157,758 @@ function database() {
 
 const custom = { id: 'custom', title: 'My task', duration: 42 };
 const backup = (task = custom) => JSON.stringify({ tasks: [task] });
+
+const habitDay = '2024-02-28';
+const habitNow = Date.parse(habitDay + 'T12:00:00Z');
+const durationHabit = {
+  kind: 'create', metadata: { name: 'Read' }, timezone: 'UTC',
+  configuration: { schedule: { kind: 'daily' }, measurement: { kind: 'duration', targetSeconds: 60 } },
+} as const;
+function habitHarness() {
+  const { db, failNextWrite } = database();
+  const write = (op: HabitOperation, now = habitNow, generation = INITIAL_GENERATION) =>
+    writeHabit(generation, op, db, () => now);
+  const history = (id: string, generation = INITIAL_GENERATION) =>
+    readHabitHistory(id, '2024-02-01', '2024-04-01', generation, db);
+  return { db, failNextWrite, write, history };
+}
+
+function routineHarness() {
+  const harness = habitHarness();
+  const operate = (operation: RoutineOperation, now = habitNow, generation = INITIAL_GENERATION) =>
+    writeRoutine(generation, operation, harness.db, () => now);
+  const dashboard = (now = habitNow, generation = INITIAL_GENERATION) => readRoutineDashboard(generation, now, harness.db);
+  const template: RoutineTemplate = { name: 'Morning', timezone: 'UTC', activation: { kind: 'manual' },
+    steps: [{ id: 'one', name: 'First', required: true }, { id: 'two', name: 'Second', required: false }] };
+  const create = async (draft: RoutineTemplate = template) => (await operate({ kind: 'create', template: draft })).routine!;
+  const start = async (routine: Awaited<ReturnType<typeof create>>, nominalDate = habitDay, time = habitNow) =>
+    (await operate({ kind: 'start', id: routine.id, revision: routine.revision, nominalDate }, time)).run!;
+  const step = (run: RoutineRun, action: 'complete' | 'skip' | 'reopen', stepId = 'one',
+    credit?: { localDate: string; version: string; value: number }, now = habitNow) =>
+    operate({ kind: 'step', id: run.id, revision: run.revision, stepId, action, credit }, now);
+  return { ...harness, operate, dashboard, template, create, start, step };
+}
+
+test('Overview registry keeps all three new cards hidden and merges independent layout and options across tabs', async () => {
+  const { db } = database();
+  const legacy = [
+    { id: 'upcoming-schedule', order: 1, colSpan: 3, visible: true },
+    { id: 'today-progress', order: 2, colSpan: 12, visible: false },
+    { id: 'overdue-tasks', order: 28, colSpan: 6, visible: true },
+  ];
+  await patchWorkspaceSettings(INITIAL_GENERATION, { overviewLayout: legacy, overviewPriorities: { 'overdue-tasks': [2] } }, db);
+  const added = mergeOverviewLayout(legacy);
+  assert.deepEqual(added.filter(({ id }) => legacy.some((entry) => entry.id === id)), legacy);
+  assert.deepEqual(added.slice(-3).map(({ id, visible }) => [id, visible]), [
+    ['todays-habits', false], ['habit-consistency', false], ['todays-routines', false],
+  ]);
+  await Promise.all([
+    patchWorkspaceSettings(INITIAL_GENERATION, { overviewHabitWidgets: { 'todays-habits': { limit: 2 } } }, db,
+      { kind: 'visibility', id: 'todays-habits', visible: true }),
+    patchWorkspaceSettings(INITIAL_GENERATION, { overviewHabitWidgets: { 'todays-habits': { compact: true }, 'todays-routines': { limit: 7 } } }, db,
+      { kind: 'resize', id: 'upcoming-schedule', colSpan: 6 }),
+    patchWorkspaceSettings(INITIAL_GENERATION, { overviewHabitWidgets: { 'habit-consistency': { categoryId: 'category' } } }, db,
+      { kind: 'visibility', id: 'todays-routines', visible: true }),
+  ]);
+  let status = await readWorkspaceSnapshot(db);
+  assert.equal(status.data.settings.overviewLayout?.find(({ id }) => id === 'upcoming-schedule')?.colSpan, 6);
+  assert.equal(status.data.settings.overviewLayout?.find(({ id }) => id === 'todays-habits')?.visible, true);
+  assert.equal(status.data.settings.overviewLayout?.find(({ id }) => id === 'today-progress')?.visible, false);
+  assert.deepEqual(status.data.settings.overviewHabitWidgets, {
+    'todays-habits': { limit: 2, compact: true }, 'todays-routines': { limit: 7 }, 'habit-consistency': { categoryId: 'category' },
+  });
+  const exact = await exportWorkspaceJSON(db);
+  await replaceWorkspace({ kind: 'import', json: exact }, INITIAL_GENERATION, db);
+  status = await readWorkspaceSnapshot(db);
+  assert.deepEqual(status.data.settings.overviewPriorities?.['overdue-tasks'], [2]);
+  assert.equal(status.data.settings.overviewHabitWidgets?.['todays-habits']?.limit, 2);
+  await assert.rejects(patchWorkspaceSettings(INITIAL_GENERATION, {}, db, { kind: 'reset' }), /workspace changed/i);
+  await assert.rejects(patchWorkspaceSettings(status.generation, { overviewHabitWidgets: { 'todays-habits': { limit: 30 } } }, db), /invalid/i);
+});
+
+test('widget habit reads are bounded and respect pinned dates, eligibility, separate quotas and weighted completion', async () => {
+  const { db, write } = habitHarness();
+  const binary = { kind: 'binary' } as const;
+  const date = '2024-03-04';
+  const now = Date.parse(date + 'T12:00:00Z');
+  const fixed = (await write({ ...durationHabit, configuration: { schedule: { kind: 'daily' }, measurement: binary, startDate: '2024-01-01' } })).habit!;
+  const weekly = (await write({ ...durationHabit, metadata: { name: 'Weekly practice' },
+    configuration: { schedule: { kind: 'weekly', quota: 3 }, measurement: binary } })).habit!;
+  const future = (await write({ ...durationHabit, metadata: { name: 'Future' }, timezone: 'Pacific/Auckland',
+    configuration: { ...durationHabit.configuration, startDate: '2024-03-06' } })).habit!;
+  await write({ kind: 'log', id: fixed.id, date: '2024-01-07', value: 1, operationId: 'old' });
+  await write({ kind: 'log', id: fixed.id, date: '2024-03-02', value: 1, operationId: 'recent' }, now);
+  await write({ kind: 'log', id: weekly.id, date: '2024-02-29', value: 1, operationId: 'weekly' }, now);
+  await write({ kind: 'skip', id: fixed.id, date, skipped: true, revision: null }, now);
+  const today = await readHabitDashboard(INITIAL_GENERATION, now, 'week', db);
+  const eligible = overviewHabitsToday(today, now, '');
+  assert.deepEqual(eligible.map(({ habit }) => habit.id), [weekly.id]);
+  assert.deepEqual([eligible[0].complete, eligible[0].quota?.qualifying, eligible[0].quota?.quota], [false, 0, 3]);
+  assert.ok(today.every(({ entries }) => entries.every(({ localDate }) => localDate >= '2024-03-03')));
+  assert.ok(today.find(({ habit }) => habit.id === future.id));
+  const summary = await readHabitDashboard(INITIAL_GENERATION, now, 'summary', db);
+  assert.ok(summary.every(({ entries }) => entries.every(({ localDate }) => localDate !== '2024-01-07')));
+  const result = overviewHabitConsistency(summary, now, '');
+  assert.equal(result.monthRate, result.month.completed / result.month.eligible);
+  assert.deepEqual([result.month.completed, result.month.eligible], [2, 6]);
+  assert.equal(overviewHabitConsistency(summary, now, 'missing-category').monthRate, null);
+  assert.equal(nextPinnedDay(now, ['UTC', 'Pacific/Auckland']), Date.parse('2024-03-05T00:00:00Z'));
+});
+
+test('Overview binary commands are idempotent, use the captured entry and reject a stale pinned date or workspace', async () => {
+  const { db, history, write } = habitHarness();
+  const habit = (await write({ ...durationHabit, configuration: { schedule: { kind: 'daily' }, measurement: { kind: 'binary' } } })).habit!;
+  const version = (await history(habit.id)).versions[0].revision;
+  const operationId = await overviewBinaryReceipt(habit.id, habitDay, null);
+  assert.equal(await overviewBinaryReceipt(habit.id, habitDay, null), operationId);
+  assert.notEqual(await overviewBinaryReceipt(habit.id, habitDay, 'new-revision'), operationId);
+  assert.ok((await overviewBinaryReceipt('h'.repeat(200), habitDay, 'r'.repeat(200))).length <= 200);
+  const log = { kind: 'log', id: habit.id, date: habitDay, operationId, value: 1,
+    todayGuard: { version, revision: null } } as const;
+  await Promise.all([write(log), write(log)]);
+  const [entry] = (await history(habit.id)).entries;
+  assert.equal(entry.creditCount, 1);
+  const stale = { kind: 'correct', id: habit.id, date: habitDay, operationId: 'changed', value: 0,
+    revision: entry.revision, todayGuard: { version, revision: entry.revision } } as const;
+  await write({ ...log, todayGuard: undefined, operationId: 'independent' });
+  await assert.rejects(write(stale), /changed/);
+  const current = (await history(habit.id)).entries[0];
+  const reopen = { ...stale, revision: current.revision, todayGuard: { version, revision: current.revision } };
+  await assert.rejects(write(reopen, habitNow + 86_400_000), /today/);
+  await write(reopen);
+  assert.equal((await history(habit.id)).entries[0].value, 0);
+  await replaceWorkspace({ kind: 'reset' }, INITIAL_GENERATION, db);
+  await assert.rejects(write({ ...log, operationId: 'outdated-workspace' }), /workspace changed/i);
+});
+
+test('Overview routine selection retains a paused prior-date run and reports only today’s scheduled runs', async () => {
+  const { db, create, operate, start, template } = routineHarness();
+  const routine = await create({ ...template, activation: { kind: 'daily' } });
+  await create({ ...template, name: 'Manual only' });
+  const run = await start(routine);
+  const paused = (await operate({ kind: 'pause', id: run.id, revision: run.revision }, habitNow + 1000)).run!;
+  const tomorrow = habitNow + 86_400_000;
+  const next = await readRoutineOverview(INITIAL_GENERATION, tomorrow, db);
+  assert.equal(next.active?.nominalDate, habitDay);
+  assert.equal(next.active?.status, 'paused');
+  assert.deepEqual(next.rows.map((row) => [row.today, row.run]), [['2024-02-29', undefined]]);
+  await assert.rejects(operate({ kind: 'start', id: routine.id, revision: routine.revision, nominalDate: '2024-02-29' }, tomorrow), /in progress/);
+  await operate({ kind: 'resume', id: paused.id, revision: paused.revision }, tomorrow);
+  assert.equal((await readRoutineOverview(INITIAL_GENERATION, habitNow, db)).rows[0].run?.id, paused.id);
+  assert.equal(routineMeasuredSeconds([{ id: 'shared', durationSeconds: 45 }, { id: 'shared', durationSeconds: 45 },
+    { id: 'other', durationSeconds: 20 }]), 65);
+});
+
+test('every supported goal method and cadence opens an authoritative period and round-trips, with task percentages restricted to long term', async () => {
+  const { db } = database();
+  const methods = [
+    ['manual', 'tasks'], ['task-count', 'tasks'], ['completion-percent', '%'], ['tracked-time', 'minutes'],
+    ['milestone-count', 'milestones'], ['habit-completions', 'days'], ['habit-duration', 'minutes'],
+    ['habit-consistency', '%'], ['routine-completions', 'runs'],
+  ] as const;
+  const cadences = ['daily', 'weekly', 'monthly', 'long-term'] as const;
+  for (const [method, unit] of methods) for (const type of cadences) {
+    const record: Goal = { id: method + '-' + type, title: method + ' ' + type, type, targetCount: 5,
+      currentCount: 0, unit, periodStart: '', tracking: { method }, weekStart: 1 };
+    const create = () => writeGoal(INITIAL_GENERATION, { kind: 'create', record }, db, habitNow);
+    if (method === 'completion-percent' && type !== 'long-term') {
+      await assert.rejects(create(), /requires a long-term goal/);
+    } else {
+      let saved = (await create())!;
+      if (!saved.period) {
+        assert.equal(method, 'manual');
+        await reconcileGoals(INITIAL_GENERATION, habitNow, db);
+        saved = (await readWorkspaceSnapshot(db)).data.goals.find(({ id }) => id === record.id)!;
+      }
+      assert.ok(saved.period);
+      assert.equal(saved.period.weekStart, 1);
+      assert.equal(saved.period.end === null, type === 'long-term');
+      const computed = goalProgress(saved, { tasks: [], slots: [] }, habitNow);
+      assert.equal(computed.unavailable, method === 'habit-consistency');
+      assert.equal(computed.value, 0);
+    }
+  }
+  const json = await exportWorkspaceJSON(db);
+  await replaceWorkspace({ kind: 'import', json }, INITIAL_GENERATION, db);
+  assert.equal((await readWorkspaceSnapshot(db)).data.goals.length, 33);
+});
+
+test('legacy task timer ownership keeps its original segment and block identity', () => {
+  const legacy = { taskId: 'legacy', startTime: '2024-02-28T12:00:00.000Z', isRunning: true, blockId: 'block' };
+  const parsed = parseActiveTimerState(JSON.stringify(legacy))!;
+  assert.deepEqual(parsed, legacy);
+  assert.deepEqual(timerOwner(parsed), { kind: 'task', taskId: 'legacy' });
+  assert.equal(timerSegmentId(parsed), timerSegmentId(legacy));
+  assert.equal(parseActiveTimerState(JSON.stringify({ ...legacy, owner: { kind: 'habit', habitId: 'h' } })), null);
+});
+
+test('one timer slot protects every task, habit and routine switch, stale controls, and the task-only history', async () => {
+  const { db, write, create, start } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const tx = db.transaction(['tasks'], 'readwrite');
+  await tx.objectStore('tasks').put({ ...SAMPLE_TASKS[0], id: 'task', completed: false, archived: false });
+  await tx.done;
+  const habit = (await write(durationHabit)).habit!;
+  const routine = await create();
+  const run = await start(routine);
+  const coordinator = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const habitOwner = { kind: 'habit', habitId: habit.id } as const;
+  const stepOwner = { kind: 'routine-step', runId: run.id, stepId: 'one' } as const;
+  let active = (await coordinator.startTimer('task', habitNow)).activeTimer!;
+  await assert.rejects(coordinator.startMeasured(habitOwner, active, false, habitNow + 4000), /Confirm/);
+  assert.deepEqual((await readWorkspaceSnapshot(db)).activeTimer, active);
+  const stale = active;
+  active = (await coordinator.startMeasured(habitOwner, active, true, habitNow + 5000)).activeTimer!;
+  assert.deepEqual((await coordinator.stopTimer(habitNow + 6000, stale)).activeTimer, active);
+  await assert.rejects(coordinator.startTimer('task', habitNow + 8000, active), /Confirm/);
+  active = (await coordinator.startMeasured(stepOwner, active, true, habitNow + 9000)).activeTimer!;
+  active = (await coordinator.startTimer('task', habitNow + 12_000, active, true)).activeTimer!;
+  active = (await coordinator.startMeasured(stepOwner, active, true, habitNow + 16_000)).activeTimer!;
+  active = (await coordinator.startMeasured(habitOwner, active, true, habitNow + 19_000)).activeTimer!;
+  active = (await coordinator.startTimer('task', habitNow + 24_000, active, true)).activeTimer!;
+  await coordinator.stopTimer(habitNow + 28_000, active);
+  const saved = await readWorkspaceSnapshot(db);
+  assert.equal(saved.activeTimer, null);
+  assert.deepEqual(saved.data.tasks[0].timerSessions?.map(({ durationSeconds }) => durationSeconds), [5, 4, 4]);
+  const portable = JSON.parse(await exportWorkspaceJSON(db));
+  assert.deepEqual(portable.measuredSessions.map((session: { durationSeconds: number }) => session.durationSeconds).sort(), [3, 3, 4, 5]);
+});
+
+test('routine-linked timing creates one canonical session and reopening preserves measured credit', async () => {
+  const { db, write, create, start, step, history, operate } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write(durationHabit)).habit!;
+  const routine = await create({ name: 'Read', timezone: 'UTC', activation: { kind: 'manual' },
+    steps: [{ id: 'one', name: 'Read a chapter', required: true, habitId: habit.id, estimatedSeconds: 60 }] });
+  const run = await start(routine);
+  const coordinator = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const owner = { kind: 'routine-step', runId: run.id, stepId: 'one' } as const;
+  const first = (await coordinator.startMeasured(owner, null, false, habitNow)).activeTimer!;
+  await write({ kind: 'log', id: habit.id, date: habitDay, operationId: 'manual', value: 10 }, habitNow + 1000);
+  const paused = (await operate({ kind: 'pause', id: run.id, revision: run.revision }, habitNow + 20_000)).run!;
+  const saved = (await readWorkspaceSnapshot(db)).activeTimer!;
+  assert.equal(saved.isRunning, false);
+  assert.equal(saved.owner && saved.trackedSeconds, 20);
+  assert.equal((await history(habit.id)).entries[0].value, 30);
+  const resumed = (await operate({ kind: 'resume', id: run.id, revision: paused.revision }, habitNow + 30_000)).run!;
+  assert.ok((await readWorkspaceSnapshot(db)).activeTimer?.isRunning);
+  const done = (await step(resumed, 'complete', 'one', undefined, habitNow + 70_000)).run!;
+  await step(done, 'reopen', 'one', undefined, habitNow + 72_000);
+  assert.equal((await readWorkspaceSnapshot(db)).activeTimer, null);
+  assert.equal((await history(habit.id)).entries[0].value, 70);
+  const backup = JSON.parse(await exportWorkspaceJSON(db));
+  assert.equal(backup.measuredSessions.length, 2);
+  assert.equal(backup.habitCredits.filter((credit: { measuredSessionId?: string }) => credit.measuredSessionId).length, 2);
+  assert.equal(backup.measuredSessions.find((session: { id: string }) => session.id === first.sessionId).runId, run.id);
+  await replaceWorkspace({ kind: 'import', json: JSON.stringify(backup) }, INITIAL_GENERATION, db);
+});
+
+test('midnight and daylight saving split genuine seconds without crediting changed or skipped habit dates', async () => {
+  const { db, write, history } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write(durationHabit)).habit!;
+  const coordinator = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  await write({ kind: 'configure', id: habit.id, revision: habit.revision, configuration: {
+    startDate: habitDay, schedule: { kind: 'daily' }, measurement: { kind: 'binary' },
+  } });
+  const start = Date.parse('2024-02-28T23:59:45Z');
+  const active = (await coordinator.startMeasured({ kind: 'habit', habitId: habit.id }, null, false, start)).activeTimer!;
+  await coordinator.stopTimer(start + 30_000, active);
+  assert.deepEqual((await history(habit.id)).entries.map(({ localDate, value }) => [localDate, value]), [[habitDay, 15]]);
+  const portable = JSON.parse(await exportWorkspaceJSON(db));
+  assert.equal(portable.measuredSessions[0].durationSeconds, 30);
+  assert.equal(portable.measuredSessions[0].credits.length, 1);
+  assert.deepEqual(measuredDayParts('2024-03-10T04:59:50Z', '2024-03-11T04:00:10Z',
+    'America/New_York').map(({ seconds }) => seconds), [10, 23 * 3600, 10]);
+  assert.deepEqual(measuredDayParts('2024-11-03T03:59:50Z', '2024-11-04T05:00:10Z',
+    'America/New_York').map(({ seconds }) => seconds), [10, 25 * 3600, 10]);
+  const skipHabit = (await write(durationHabit)).habit!;
+  await coordinator.startMeasured({ kind: 'habit', habitId: skipHabit.id }, null, false, habitNow);
+  await write({ kind: 'skip', id: skipHabit.id, date: habitDay, revision: null, skipped: true }, habitNow + 12_000);
+  assert.equal((await readWorkspaceSnapshot(db)).activeTimer, null);
+  assert.equal((await history(skipHabit.id)).entries[0].value, 0);
+  assert.ok(JSON.parse(await exportWorkspaceJSON(db)).measuredSessions.some((s: { habitId: string; credits: unknown[] }) =>
+    s.habitId === skipHabit.id && !s.credits.length));
+});
+
+test('measured Focus adopts the existing segment, caps portable and committed history, and keeps breaks separate', async () => {
+  const { db, write, history } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write(durationHabit)).habit!;
+  const coordinator = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const owner = { kind: 'habit', habitId: habit.id } as const;
+  const active = (await coordinator.startMeasured(owner, null, false, habitNow)).activeTimer!;
+  await coordinator.runFocusAction({ type: 'select-measured', owner }, null, habitNow + 10_000);
+  const ready = (await readWorkspaceSnapshot(db)).focus!;
+  await coordinator.runFocusAction({ type: 'start', expectedTimer: active }, ready.revision, habitNow + 10_000);
+  const focused = await readWorkspaceSnapshot(db);
+  assert.equal(focused.focus?.timer?.sessionId, active.sessionId);
+  const copy = JSON.parse(await exportWorkspaceJSON(db));
+  assert.equal(copy.measuredSessions[0].durationSeconds, 1510);
+  assert.equal((await history(habit.id)).entries.length, 0);
+  await Promise.all([coordinator.reconcileFocusDeadline(habitNow + 8_000_000), coordinator.reconcileFocusDeadline(habitNow + 9_000_000)]);
+  const readyBreak = await readWorkspaceSnapshot(db);
+  assert.equal(readyBreak.focus?.phase, 'break');
+  assert.equal(readyBreak.activeTimer, null);
+  await coordinator.runFocusAction({ type: 'start' }, readyBreak.focus!.revision, habitNow + 9_000_000);
+  await coordinator.reconcileFocusDeadline(habitNow + 10_000_000);
+  assert.equal((await history(habit.id)).entries[0].value, 1510);
+  assert.equal(JSON.parse(await exportWorkspaceJSON(db)).measuredSessions.length, 1);
+});
+
+test('measured finalization rolls back with its credits and workspace replacement retains capped outgoing history', async () => {
+  const { db, write, history, failNextWrite } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write(durationHabit)).habit!;
+  const coordinator = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const owner = { kind: 'habit', habitId: habit.id } as const;
+  const started = (await coordinator.startMeasured(owner, null, false, habitNow)).activeTimer!;
+  failNextWrite('measuredSessions');
+  await assert.rejects(coordinator.stopTimer(habitNow + 20_000, started), /Injected/);
+  assert.equal((await history(habit.id)).entries.length, 0);
+  assert.equal((await readWorkspaceSnapshot(db)).activeTimer?.sessionId, started.sessionId);
+  await coordinator.runFocusAction({ type: 'select-measured', owner }, null, habitNow);
+  const ready = (await readWorkspaceSnapshot(db)).focus!;
+  await coordinator.runFocusAction({ type: 'start', expectedTimer: started }, ready.revision, habitNow);
+  const snapshot = await createSafetySnapshot('manual', db);
+  assert.equal(snapshot.data.measuredSessions?.[0].durationSeconds, 1500);
+  const malformed = structuredClone(snapshot.data);
+  malformed.measuredSessions![0].credits[0].seconds++;
+  await assert.rejects(replaceWorkspace({ kind: 'import', json: JSON.stringify(malformed) }, INITIAL_GENERATION, db), /measured session/i);
+  await replaceWorkspace({ kind: 'reset' }, INITIAL_GENERATION, db);
+  const reset = await readWorkspaceSnapshot(db);
+  assert.equal(reset.activeTimer, null);
+  assert.equal((await getSafetySnapshots(db)).find(({ trigger }) => trigger === 'before_reset')?.data.measuredSessions?.[0].durationSeconds, 1500);
+  await replaceWorkspace({ kind: 'restore', id: snapshot.id }, reset.generation, db);
+  const restored = await readWorkspaceSnapshot(db);
+  assert.equal(restored.activeTimer, null);
+  assert.equal(JSON.parse(await exportWorkspaceJSON(db)).measuredSessions.length, 1);
+  await assert.rejects(coordinator.stopTimer(habitNow + 30_000, started), /workspace changed/);
+});
+
+test('routine Focus follows routine pause and resume, and a changed timer owner cannot be stopped by the old Focus phase', async () => {
+  const { db, create, start, operate, write } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write(durationHabit)).habit!;
+  const routine = await create();
+  const run = await start(routine);
+  const timer = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const owner = { kind: 'routine-step', runId: run.id, stepId: 'one' } as const;
+  await timer.runFocusAction({ type: 'select-measured', owner }, null, habitNow);
+  let snapshot = await readWorkspaceSnapshot(db);
+  await timer.runFocusAction({ type: 'start', expectedTimer: null }, snapshot.focus!.revision, habitNow);
+  const paused = (await operate({ kind: 'pause', id: run.id, revision: run.revision }, habitNow + 15_000)).run!;
+  snapshot = await readWorkspaceSnapshot(db);
+  assert.equal(snapshot.focus?.status, 'paused');
+  assert.equal(snapshot.focus?.remainingMs, 1_485_000);
+  assert.equal(snapshot.activeTimer?.isRunning, false);
+  await operate({ kind: 'resume', id: run.id, revision: paused.revision }, habitNow + 30_000);
+  snapshot = await readWorkspaceSnapshot(db);
+  assert.equal(snapshot.focus?.deadline, habitNow + 1_515_000);
+  const oldFocus = snapshot.focus!;
+  const next = (await timer.startMeasured({ kind: 'habit', habitId: habit.id },
+    snapshot.activeTimer, true, habitNow + 40_000)).activeTimer!;
+  await timer.runFocusAction({ type: 'stop' }, oldFocus.revision, habitNow + 45_000);
+  assert.deepEqual((await readWorkspaceSnapshot(db)).activeTimer, next);
+  await timer.stopTimer(habitNow + 50_000, next);
+  const data = JSON.parse(await exportWorkspaceJSON(db));
+  assert.equal(data.measuredSessions.filter((item: { runId?: string }) => item.runId === run.id).length, 2);
+});
+
+test('archiving and deleting a timed habit settle only related work and undo keeps sessions without restarting', async () => {
+  const { db, create, start, operate, write, history } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write(durationHabit)).habit!;
+  const routine = await create();
+  const run = await start(routine);
+  const timer = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const owner = { kind: 'habit', habitId: habit.id } as const;
+  const starting = (await timer.startMeasured(owner, null, false, habitNow)).activeTimer;
+  await operate({ kind: 'end', id: run.id, revision: run.revision }, habitNow + 5000);
+  assert.deepEqual((await readWorkspaceSnapshot(db)).activeTimer, starting);
+  const archived = (await write({ kind: 'archive', id: habit.id, revision: habit.revision }, habitNow + 25_000)).habit!;
+  assert.equal((await readWorkspaceSnapshot(db)).activeTimer, null);
+  assert.equal((await history(habit.id)).entries[0].value, 25);
+  const restored = (await write({ kind: 'restore', id: habit.id, revision: archived.revision }, habitNow + 30_000)).habit!;
+  await timer.startMeasured(owner, null, false, habitNow + 32_000);
+  const deleted = (await write({ kind: 'delete', id: habit.id, revision: restored.revision, confirmed: true }, habitNow + 45_000)).deletion!;
+  assert.equal((await readWorkspaceSnapshot(db)).activeTimer, null);
+  assert.equal(JSON.parse(await exportWorkspaceJSON(db)).measuredSessions.length, 2);
+  await write({ kind: 'undo-delete', deletion: deleted }, habitNow + 49_000);
+  assert.equal((await readWorkspaceSnapshot(db)).activeTimer, null);
+  assert.equal((await history(habit.id)).entries[0].value, 38);
+});
+
+test('routine edits and duplication retain stable order and snapshots across pause, reload and finish', async () => {
+  const { template, create, start, operate, dashboard, step } = routineHarness();
+  const routine = await create();
+  const run = await start(routine);
+  const changed = (await operate({ kind: 'edit', id: routine.id, revision: routine.revision,
+    template: { ...template, name: 'Renamed', steps: [...template.steps].reverse() } })).routine!;
+  const copy = (await operate({ kind: 'duplicate', id: changed.id, revision: changed.revision })).routine!;
+  assert.notEqual(copy.id, changed.id);
+  assert.deepEqual(copy.steps.map(({ id }) => id), ['two', 'one']);
+  assert.equal((await dashboard()).active?.template.name, 'Morning');
+  assert.deepEqual((await dashboard()).active?.template.steps.map(({ id }) => id), ['one', 'two']);
+  const optional = (await step(run, 'skip', 'two')).run!;
+  await assert.rejects(operate({ kind: 'finish', id: run.id, revision: optional.revision }), /required/);
+  const paused = (await operate({ kind: 'pause', id: run.id, revision: optional.revision })).run!;
+  assert.equal((await dashboard()).active?.status, 'paused');
+  await assert.rejects(step(paused, 'complete'), /Resume/);
+  const resumed = (await operate({ kind: 'resume', id: run.id, revision: paused.revision })).run!;
+  const done = (await step(resumed, 'complete')).run!;
+  const finished = (await operate({ kind: 'finish', id: run.id, revision: done.revision })).run!;
+  assert.equal(finished.status, 'complete');
+  assert.equal(finished.outcomes.find(({ stepId }) => stepId === 'two')?.status, 'skipped');
+  assert.notEqual((await start(changed)).id, run.id);
+});
+
+test('competing and stale routine starts honor the pinned scheduled slot and explicit switch confirmation', async () => {
+  const { template, create, start, operate, dashboard, step } = routineHarness();
+  const scheduled = await create({ ...template, activation: { kind: 'weekdays', days: [3] } });
+  const daily = await create({ ...template, name: 'Daily', activation: { kind: 'daily' } });
+  await assert.rejects(start(scheduled, '2024-02-29', Date.parse('2024-02-29T12:00Z')), /scheduled today/);
+  const competing = await Promise.allSettled([start(scheduled), start(daily)]);
+  assert.equal(competing.filter(({ status }) => status === 'fulfilled').length, 1);
+  const active = (await dashboard()).active!;
+  const other = active.routineId === scheduled.id ? daily : scheduled;
+  const next = { kind: 'start', id: other.id, revision: other.revision, nominalDate: habitDay } as const;
+  await assert.rejects(operate(next), /already in progress/);
+  assert.equal((await dashboard()).active?.id, active.id);
+  const skip = (await step(active, 'skip')).run!;
+  await assert.rejects(operate({ ...next, replace: { id: active.id, revision: active.revision } }), /already in progress/);
+  await operate({ ...next, replace: { id: skip.id, revision: skip.revision } });
+  await assert.rejects(step(skip, 'reopen'), /another tab/);
+  assert.equal((await dashboard()).rows.find(({ routine }) => routine.id === active.routineId)?.run?.status, 'incomplete');
+  await assert.rejects(start(active.routineId === scheduled.id ? scheduled : daily), /already exists/);
+});
+
+test('linked habit add and reversal preserve independent contributions and intervening absolute corrections', async () => {
+  const { write, history, template, create, start, step, dashboard, db } = routineHarness();
+  const habit = (await write({ ...durationHabit, configuration: { schedule: { kind: 'daily' },
+    measurement: { kind: 'amount', unit: 'pages', precision: 1, target: 50 } } })).habit!;
+  const routine = await create({ ...template, steps: template.steps.map((row) => ({ ...row, habitId: habit.id })) });
+  let run = await start(routine);
+  const version = (await dashboard()).offers[habit.id].definition!.revision;
+  const selected = { localDate: habitDay, version, value: 35 };
+  const logged = await Promise.all([
+    step(run, 'complete', 'one', selected),
+    write({ kind: 'log', id: habit.id, date: habitDay, operationId: 'independent', value: 15 }),
+  ]);
+  assert.equal((await history(habit.id)).entries[0].value, 50);
+  await assert.rejects(step(run, 'complete', 'one', selected), /another tab/);
+  run = logged[0].run!;
+  const next = (await step(run, 'complete', 'two', { ...selected, value: 20 })).run!;
+  run = (await step(next, 'reopen', 'one')).run!;
+  assert.equal((await history(habit.id)).entries[0].value, 35);
+  const entry = (await history(habit.id)).entries[0];
+  await write({ kind: 'correct', id: habit.id, date: habitDay, operationId: 'corrected', value: 60, revision: entry.revision });
+  await step(run, 'reopen', 'two');
+  assert.equal((await history(habit.id)).entries[0].value, 60);
+  await replaceWorkspace({ kind: 'import', json: await exportWorkspaceJSON(db) }, INITIAL_GENERATION, db);
+});
+
+test('binary and duration routine receipts use the habit day across midnight and preserve unrelated checks', async () => {
+  const { write, history, template, create, start, step, dashboard } = routineHarness();
+  const checked = (await write({ ...durationHabit, configuration: { schedule: { kind: 'daily' }, measurement: { kind: 'binary' } } })).habit!;
+  const duration = (await write(durationHabit)).habit!;
+  const routine = await create({ ...template, timezone: 'America/Los_Angeles', activation: { kind: 'daily' },
+    steps: [{ ...template.steps[0], habitId: checked.id }, { ...template.steps[1], habitId: duration.id }] });
+  const run = await start(routine);
+  const later = Date.parse('2024-02-29T00:30:00Z');
+  const offers = (await dashboard(later)).offers;
+  const binary = (await step(run, 'complete', 'one', { localDate: '2024-02-29',
+    version: offers[checked.id].definition!.revision, value: 1 }, later)).run!;
+  await write({ kind: 'log', id: checked.id, date: '2024-02-29', operationId: 'manual-check', value: 1 }, later);
+  const second = (await step(binary, 'complete', 'two', { localDate: '2024-02-29',
+    version: offers[duration.id].definition!.revision, value: 75 }, later)).run!;
+  assert.equal(second.nominalDate, habitDay);
+  assert.equal(second.outcomes[1].contribution?.localDate, '2024-02-29');
+  assert.equal((await history(duration.id)).entries[0].value, 75);
+  await step(second, 'reopen', 'one', undefined, later);
+  assert.equal((await history(checked.id)).entries[0].value, 1);
+});
+
+test('changed habit versions and unavailable dates require a fresh explicit credit choice', async () => {
+  const { write, template, create, start, step, dashboard } = routineHarness();
+  const habit = (await write(durationHabit)).habit!;
+  const routine = await create({ ...template, steps: [{ ...template.steps[0], habitId: habit.id }] });
+  const run = await start(routine);
+  const oldOffer = (await dashboard()).offers[habit.id];
+  const changed = (await write({ kind: 'configure', id: habit.id, revision: habit.revision, configuration: {
+    startDate: habitDay, schedule: { kind: 'daily' }, measurement: { kind: 'binary' },
+  } })).habit!;
+  const tomorrow = Date.parse('2024-02-29T12:00Z');
+  await assert.rejects(step(run, 'complete', 'one', { localDate: habitDay, version: oldOffer.definition!.revision, value: 65 }, tomorrow),
+    /date or measurement/);
+  await write({ kind: 'archive', id: habit.id, revision: changed.revision }, tomorrow);
+  assert.match((await dashboard(tomorrow)).offers[habit.id].reason!, /archived/);
+  const independent = (await step(run, 'complete', 'one', undefined, tomorrow)).run!;
+  assert.equal(independent.outcomes[0].contribution, undefined);
+});
+
+test('competing same-step operations commit only one receipt, and paused or skipped habit days decline credit', async () => {
+  const { write, template, create, start, step, dashboard, history } = routineHarness();
+  const habit = (await write(durationHabit)).habit!;
+  const routine = await create({ ...template, steps: [{ ...template.steps[0], habitId: habit.id }] });
+  const run = await start(routine);
+  const version = (await dashboard()).offers[habit.id].definition!.revision;
+  const selection = { localDate: habitDay, version, value: 75 };
+  const pause = (await write({ kind: 'pause', id: habit.id, revision: habit.revision, from: habitDay, until: habitDay })).habit!;
+  await assert.rejects(step(run, 'complete', 'one', selection), /paused/);
+  await write({ kind: 'remove-pause', id: habit.id, revision: pause.revision, from: habitDay });
+  const skipped = (await write({ kind: 'skip', id: habit.id, date: habitDay, revision: null, skipped: true })).entry!;
+  await assert.rejects(step(run, 'complete', 'one', selection), /skipped/);
+  await write({ kind: 'skip', id: habit.id, date: habitDay, revision: skipped.revision, skipped: false });
+  const results = await Promise.allSettled([step(run, 'complete', 'one', selection), step(run, 'complete', 'one', selection)]);
+  assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
+  const entry = (await history(habit.id)).entries[0];
+  assert.equal(entry.value, 75);
+  assert.equal(entry.creditCount, 1);
+});
+
+test('routine and habit deletions preserve readable snapshots and undo refuses intervening changes', async () => {
+  const { write, template, create, start, step, operate, dashboard, history, db } = routineHarness();
+  const habit = (await write(durationHabit)).habit!;
+  const routine = await create({ ...template, steps: [{ ...template.steps[0], habitId: habit.id }] });
+  let run = await start(routine);
+  const version = (await dashboard()).offers[habit.id].definition!.revision;
+  run = (await step(run, 'complete', 'one', { localDate: habitDay, version, value: 70 })).run!;
+  const deletedHabit = (await write({ kind: 'delete', id: habit.id, revision: habit.revision, confirmed: true })).deletion!;
+  const detached = (await dashboard()).rows[0].routine;
+  assert.equal(detached.steps[0].habitId, undefined);
+  assert.equal((await dashboard()).active?.template.steps[0].habitId, habit.id);
+  await assert.rejects(step(run, 'reopen'), /undo window/);
+  const edited = (await operate({ kind: 'edit', id: detached.id, revision: detached.revision,
+    template: { ...detached, name: 'Independent edit' } })).routine!;
+  await write({ kind: 'undo-delete', deletion: deletedHabit });
+  assert.equal((await dashboard()).rows[0].routine.steps[0].habitId, undefined);
+  const deletion = (await operate({ kind: 'delete', id: edited.id, revision: edited.revision, confirmed: true })).deletion!;
+  assert.equal((await dashboard()).active, undefined);
+  assert.equal((await history(habit.id)).entries[0].value, 70);
+  const exported = JSON.parse(await exportWorkspaceJSON(db));
+  assert.equal(exported.routineRuns[0].status, 'incomplete');
+  assert.equal(exported.routineRuns[0].template.name, 'Morning');
+  await operate({ kind: 'undo-delete', deletion });
+  await assert.rejects(operate({ kind: 'undo-delete', deletion }), /no longer/);
+  assert.equal((await dashboard()).active, undefined);
+});
+
+test('routine credit and run writes roll back together and imports interrupt active runs without occupying the slot', async () => {
+  const { db, write, failNextWrite, history, template, create, start, step, dashboard, operate } = routineHarness();
+  const habit = (await write(durationHabit)).habit!;
+  const routine = await create({ ...template, activation: { kind: 'daily' }, steps: [{ ...template.steps[0], habitId: habit.id }] });
+  const run = await start(routine);
+  const version = (await dashboard()).offers[habit.id].definition!.revision;
+  const selection = { localDate: habitDay, version, value: 60 };
+  failNextWrite('routineRuns');
+  await assert.rejects(step(run, 'complete', 'one', selection), /Injected write failure/);
+  assert.deepEqual((await history(habit.id)).entries, []);
+  await step(run, 'complete', 'one', selection);
+  const stored = await createSafetySnapshot('manual', db);
+  const json = await exportWorkspaceJSON(db);
+  const corrupt = JSON.parse(json);
+  corrupt.habitCredits[0].routine.stepId = 'wrong';
+  await assert.rejects(replaceWorkspace({ kind: 'import', json: JSON.stringify(corrupt) }, INITIAL_GENERATION, db), /routine|contribution/i);
+  const conflict = JSON.parse(json);
+  conflict.routineRuns.push({ ...conflict.routineRuns[0], id: 'competing-active' });
+  await assert.rejects(replaceWorkspace({ kind: 'import', json: JSON.stringify(conflict) }, INITIAL_GENERATION, db), /state|slot/i);
+  const invalid = JSON.parse(json);
+  const invalidRun = invalid.routineRuns[0];
+  invalidRun.outcomes = [];
+  invalidRun.status = 'complete';
+  invalidRun.endedAt = invalidRun.updatedAt;
+  delete invalidRun.activeKey;
+  await assert.rejects(replaceWorkspace({ kind: 'import', json: JSON.stringify(invalid) }, INITIAL_GENERATION, db), /required/i);
+  await replaceWorkspace({ kind: 'import', json }, INITIAL_GENERATION, db);
+  assert.equal(JSON.parse(await exportWorkspaceJSON(db)).routineRuns[0].status, 'interrupted');
+  await assert.rejects(operate({ kind: 'pause', id: run.id, revision: run.revision }), /workspace changed/);
+  const generation = (await readRoutineDashboard((await readWorkspaceSnapshot(db)).generation, habitNow, db));
+  assert.equal(generation.active, undefined);
+  assert.equal(generation.rows[0].run, undefined);
+  const currentGeneration = (await readWorkspaceSnapshot(db)).generation;
+  await replaceWorkspace({ kind: 'restore', id: stored.id }, currentGeneration, db);
+  assert.equal(JSON.parse(await exportWorkspaceJSON(db)).routineRuns[0].status, 'interrupted');
+});
+
+test('habit creation pins workspace week start, duplicates with empty history, and leaves tasks alone', async () => {
+  const { db, write, history } = habitHarness();
+  await patchWorkspaceSettings(INITIAL_GENERATION, { startOfWeek: 1 }, db);
+  const { habit } = await write(durationHabit);
+  assert.equal(habit!.weekStart, 1);
+  assert.equal(habit!.timezone, 'UTC');
+  await write({ kind: 'log', id: habit!.id, date: habitDay, operationId: 'start', value: 23 });
+  const copy = (await write({ kind: 'duplicate', id: habit!.id, revision: habit!.revision })).habit!;
+  assert.notEqual(copy.id, habit!.id);
+  assert.deepEqual((await history(copy.id)).entries, []);
+  assert.deepEqual((await history(copy.id)).versions[0].measurement, durationHabit.configuration.measurement);
+  assert.equal((await history(habit!.id)).entries[0].value, 23);
+  assert.deepEqual((await readWorkspaceSnapshot(db)).data.tasks, []);
+});
+
+test('habit credits compose concurrently, retry once, and roll back with their aggregates', async () => {
+  const { write, failNextWrite, history } = habitHarness();
+  const id = (await write(durationHabit)).habit!.id;
+  const log = (operationId: string, value: number) => write({ kind: 'log', id, date: habitDay, operationId, value });
+  const first = await log('one', 15);
+  await Promise.all([log('two', 20), log('three', 25), log('two', 20)]);
+  const [entry] = (await history(id)).entries;
+  assert.equal(entry.value, 60);
+  assert.equal(entry.creditCount, 3);
+  assert.equal(entry.qualifiedAt, new Date(habitNow).toISOString());
+  await assert.rejects(log('one', 999), /already in use/);
+  await assert.rejects(write({ kind: 'correct', id, date: habitDay, operationId: 'stale', value: 0,
+    revision: first.entry!.revision }), /changed in another tab/);
+  failNextWrite('habitEntries');
+  await assert.rejects(log('rollback', 10), /Injected write failure/);
+  assert.equal((await history(id)).entries[0].value, 60);
+  await log('rollback', 10);
+  assert.equal((await history(id)).entries[0].value, 70);
+});
+
+test('binary logs, amount units and historical duration corrections retain trustworthy timestamps', async () => {
+  const { write, history } = habitHarness();
+  const make = async (measurement: typeof durationHabit.configuration.measurement |
+    { kind: 'binary' } | { kind: 'amount'; target: number; precision: number; unit: string }) =>
+    (await write({ ...durationHabit, configuration: { ...durationHabit.configuration, startDate: '2024-02-27', measurement } })).habit!.id;
+  const binary = await make({ kind: 'binary' });
+  for (const operationId of ['check', 'check-again']) {
+    await write({ kind: 'log', id: binary, date: habitDay, operationId, value: 1 });
+  }
+  assert.equal((await history(binary)).entries[0].value, 1);
+  const pages = await make({ kind: 'amount', target: 125, precision: 2, unit: 'pages' });
+  await write({ kind: 'log', id: pages, date: habitDay, operationId: 'pages', value: 75 });
+  assert.equal((await history(pages)).entries[0].value, 75);
+  const duration = await make(durationHabit.configuration.measurement);
+  const correction = await write({ kind: 'correct', id: duration, date: '2024-02-27', operationId: 'correct',
+    value: 90, revision: null });
+  assert.equal(correction.entry!.qualifiedAt, undefined);
+  assert.equal((await history(duration)).entries[0].value, 90);
+  const check = (await history(binary)).entries[0];
+  const corrected = await write({ kind: 'correct', id: binary, date: habitDay, operationId: 'keep-check',
+    value: 1, revision: check.revision });
+  assert.equal(corrected.entry!.qualifiedAt, check.qualifiedAt);
+});
+
+test('habit version changes, pauses, skips and archive preserve saved measurements', async () => {
+  const { write, history } = habitHarness();
+  const habit = (await write(durationHabit)).habit!;
+  const previous = (await write({ kind: 'log', id: habit.id, date: habitDay, operationId: 'work', value: 60 })).entry!;
+  const set = await write({ kind: 'configure', id: habit.id, revision: habit.revision, configuration: {
+    startDate: habitDay, schedule: { kind: 'weekly', quota: 4 }, measurement: { kind: 'binary' },
+  } });
+  let revision = set.habit!.revision;
+  for (const [from, until] of [[habitDay, habitDay], ['2024-02-29', '2024-03-01']]) {
+    revision = (await write({ kind: 'pause', id: habit.id, revision, from, until })).habit!.revision;
+  }
+  await write({ kind: 'skip', id: habit.id, date: habitDay, skipped: true, revision: previous.revision });
+  const snapshot = await history(habit.id);
+  assert.equal(snapshot.pauses.length, 1);
+  assert.equal(snapshot.pauses[0].endDate, '2024-03-01');
+  const version = resolveHabitVersion(snapshot.versions, habitDay);
+  assert.deepEqual(version?.measurement, durationHabit.configuration.measurement);
+  assert.equal(resolveHabitVersion(snapshot.versions, '2024-03-04')?.measurement.kind, 'binary');
+  assert.equal(snapshot.entries[0].value, 60);
+  assert.equal(habitDayState(snapshot.habit!, version, snapshot.pauses, habitDay, snapshot.entries[0], habitNow), 'paused');
+  const unpaused = await write({ kind: 'remove-pause', id: habit.id, revision, from: habitDay });
+  const archived = await write({ kind: 'archive', id: habit.id, revision: unpaused.habit!.revision });
+  const restored = await write({ kind: 'restore', id: habit.id, revision: archived.habit!.revision },
+    Date.parse('2024-03-03T12:00Z'));
+  assert.deepEqual(restored.habit!.archiveRanges, [{ from: '2024-02-29', until: '2024-03-03' }]);
+  assert.equal((await history(habit.id)).entries[0].skipped, true);
+});
+
+test('pending habit configuration can be revised or cancelled without stale saves or rewritten history', async () => {
+  const { write, history } = habitHarness();
+  const original = (await write(durationHabit)).habit!;
+  await write({ kind: 'log', id: original.id, date: habitDay, operationId: 'saved-day', value: 60 });
+  const configuration = { ...durationHabit.configuration, startDate: habitDay, measurement: { kind: 'binary' } as const };
+  const edited = (await write({ kind: 'edit', id: original.id, revision: original.revision, metadata: { reminderTime: '09:20' }, configuration })).habit!;
+  await assert.rejects(write({ kind: 'cancel-configuration', id: original.id, revision: original.revision, effectiveDate: '2024-02-29' }), /changed in another tab/);
+  const revised = (await write({ kind: 'configure', id: original.id, revision: edited.revision, configuration: {
+    ...configuration, schedule: { kind: 'weekly', quota: 3 },
+  } })).habit!;
+  const before = await history(original.id);
+  const pending = before.versions.find(({ effectiveDate }) => effectiveDate > habitDay)!;
+  await assert.rejects(write({ kind: 'cancel-configuration', id: original.id, revision: revised.revision, effectiveDate: '2024-02-29' }), /already effective or was changed/);
+  await write({ kind: 'cancel-configuration', id: original.id, revision: revised.revision, effectiveDate: pending.effectiveDate });
+  const after = await history(original.id);
+  assert.equal(after.versions.length, 1);
+  assert.equal(after.habit?.reminderTime, '09:20');
+  assert.deepEqual(after.entries, before.entries);
+});
+
+test('habit dashboard rereads concurrent contributions and excludes history from metadata-only queries', async () => {
+  const { db, write } = habitHarness();
+  const id = (await write(durationHabit)).habit!.id;
+  const dashboard = (include: boolean) => readHabitDashboard(INITIAL_GENERATION, habitNow, include, db);
+  assert.deepEqual((await dashboard(true))[0].entries, []);
+  const add = (value: number) => write({ kind: 'log', id, date: habitDay, operationId: 'value-' + value, value });
+  await Promise.all([add(20), add(40)]);
+  assert.equal((await dashboard(true))[0].entries[0].value, 60);
+  assert.deepEqual((await dashboard(false))[0].entries, []);
+});
+
+test('habit delete undo is bound to one generation and safely handles category removal and stale corrections', async () => {
+  const { db, write, history } = habitHarness();
+  await writeCategory(INITIAL_GENERATION, { put: { id: 'reading', name: 'Reading', color: '#333333' } }, db);
+  const habit = (await write({ ...durationHabit, metadata: { ...durationHabit.metadata, categoryId: 'reading' } })).habit!;
+  const recorded = (await write({ kind: 'log', id: habit.id, date: habitDay, operationId: 'log', value: 60 })).entry!;
+  const { deletion } = await write({ kind: 'delete', id: habit.id, revision: habit.revision, confirmed: true });
+  assert.equal((await history(habit.id)).habit, undefined);
+  assert.deepEqual((await history(habit.id)).entries, []);
+  await writeCategory(INITIAL_GENERATION, { delete: 'reading' }, db);
+  const restored = await write({ kind: 'undo-delete', deletion: deletion! });
+  assert.equal(restored.habit!.categoryId, undefined);
+  assert.equal((await history(habit.id)).entries[0].value, 60);
+  await assert.rejects(write({ kind: 'correct', id: habit.id, date: habitDay, operationId: 'old', value: 0,
+    revision: recorded.revision }), /changed in another tab/);
+  await assert.rejects(write({ kind: 'undo-delete', deletion: deletion! }), /no longer/);
+  const removed = await write({ kind: 'delete', id: habit.id, revision: restored.habit!.revision, confirmed: true });
+  await assert.rejects(write({ kind: 'undo-delete', deletion: removed.deletion! }, habitNow + 30_000), /no longer/);
+  await replaceWorkspace({ kind: 'import', json: '{"tasks":[]}' }, INITIAL_GENERATION, db);
+  await assert.rejects(write({ kind: 'undo-delete', deletion: removed.deletion! }), /workspace changed/);
+});
+
+test('habit backup, snapshot and category cleanup preserve measurements and reject inconsistent data before replacement', async () => {
+  const { db, write, history, failNextWrite } = habitHarness();
+  await writeCategory(INITIAL_GENERATION, { put: { id: 'cat', name: 'Cat', color: '#333333' } }, db);
+  const id = (await write({ ...durationHabit, metadata: { ...durationHabit.metadata, categoryId: 'cat' } })).habit!.id;
+  await write({ kind: 'log', id, date: habitDay, operationId: 'measure', value: 150 });
+  await writeCategory(INITIAL_GENERATION, { delete: 'cat' }, db);
+  assert.equal((await history(id)).habit!.categoryId, undefined);
+  const exact = await exportWorkspaceJSON(db);
+  const corruptions = [
+    { change: (data: ReturnType<typeof JSON.parse>) => { data.habitEntries[0].value++; }, error: /credits/ },
+    { change: (data: ReturnType<typeof JSON.parse>) => { data.habitEntries.push(data.habitEntries[0]); }, error: /duplicate/i },
+    { change: (data: ReturnType<typeof JSON.parse>) => { data.habitCredits[0].habitId = 'missing'; }, error: /reference/ },
+    { change: (data: ReturnType<typeof JSON.parse>) => { data.habits[0].timezone = '+05:30'; }, error: /timezone/ },
+    { change: (data: ReturnType<typeof JSON.parse>) => { data.habitVersions[0].measurement.targetSeconds = 0; }, error: /measurement/ },
+    { change: (data: ReturnType<typeof JSON.parse>) => { data.habitEntries[0].versionDate = '2024-02-27'; }, error: /version/ },
+    { change: (data: ReturnType<typeof JSON.parse>) => { data.habits[0].revision = ''; }, error: /revision/ },
+  ];
+  for (const { change, error } of corruptions) {
+    const malformed = JSON.parse(exact);
+    change(malformed);
+    await assert.rejects(replaceWorkspace({ kind: 'import', json: JSON.stringify(malformed) }, INITIAL_GENERATION, db), error);
+  }
+  failNextWrite('habitCredits');
+  await assert.rejects(replaceWorkspace({ kind: 'import', json: exact }, INITIAL_GENERATION, db), /Injected write failure/);
+  assert.equal((await history(id)).entries[0].value, 150);
+  const snapshot = await createSafetySnapshot('manual', db);
+  const loading = replaceWorkspace({ kind: 'import', json: '{"tasks":[]}' }, INITIAL_GENERATION, db);
+  const queued = write({ kind: 'log', id, date: habitDay, operationId: 'queued', value: 1 });
+  await loading;
+  await assert.rejects(queued, /workspace changed/);
+  const empty = await readHabitDefinitions(db);
+  assert.deepEqual(empty.habits, []);
+  await replaceWorkspace({ kind: 'restore', id: snapshot.id }, empty.generation, db);
+  const restored = await readHabitDefinitions(db);
+  assert.equal((await history(id, restored.generation)).entries[0].value, 150);
+  await replaceWorkspace({ kind: 'import', json: exact }, restored.generation, db);
+  const reimported = await readHabitDefinitions(db);
+  assert.deepEqual((await history(id, reimported.generation)).entries, JSON.parse(exact).habitEntries);
+});
 
 test('legacy, empty and custom-ID imports survive initialization without sample records', async () => {
   const { db } = database();
@@ -849,6 +1675,240 @@ const resolvedGoal = async (db: Database, id = 'linked-goal') => {
   const goal = data.goals.find((entry) => entry.id === id)!;
   return { goal, progress: goalProgress(goal, { tasks: data.tasks, slots: data.slots ?? [] }) };
 };
+
+const linkedGoal = (id: string, method: NonNullable<Goal['tracking']>['method'], links: Pick<NonNullable<Goal['associations']>, 'habitIds' | 'routineIds'>,
+  unit: string, overrides: Partial<Goal> = {}) => goalFixture({ id, title: id, type: 'long-term', periodStart: '', unit,
+  targetCount: method === 'habit-consistency' ? 80 : 2, tracking: { method }, associations: { ...goalFixture().associations!, ...links }, ...overrides });
+const portableGoal = async (db: Database, id: string, now: number) => {
+  const { data } = await readWorkspaceSnapshot(db);
+  for (const store of ['habits', 'habitVersions', 'habitPauses', 'habitEntries', 'routineRuns', 'routines', 'measuredSessions'] as const) {
+    Object.assign(data, { [store]: await db.getAll(store) });
+  }
+  const goal: Goal = data.goals.find((entry: Goal) => entry.id === id);
+  return { goal, progress: goalProgress(goal, { ...data, slots: data.slots ?? [] }, now) };
+};
+
+test('typed planner blocks explicitly attribute two routine steps once, retain history through edits and round-trip', async () => {
+  const { db, write, create, operate, step, history } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write(durationHabit)).habit!;
+  const routine = await create({ name: 'Reading routine', timezone: 'UTC', activation: { kind: 'manual' },
+    steps: [{ id: 'one', name: 'Read', habitId: habit.id, required: true }, { id: 'two', name: 'Review', required: true }] });
+  const draft = { type: 'activity', localDate: habitDay, startMinute: 720, endMinute: 780,
+    association: { kind: 'routine', id: routine.id } } as const;
+  const mutate = (mutation: Parameters<typeof writeTimeBlock>[1], now = habitNow) => writeTimeBlock(INITIAL_GENERATION, mutation, db, now);
+  const block = await mutate({ kind: 'create', draft });
+  const wrong = await mutate({ kind: 'create', draft: { ...draft, association: { kind: 'habit', id: habit.id } } });
+  const run = (await operate({ kind: 'start', id: routine.id, revision: routine.revision, nominalDate: habitDay,
+    block: { id: block.id, revision: block.revision } })).run!;
+  const timing = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const first = { kind: 'routine-step', runId: run.id, stepId: 'one' } as const;
+  await assert.rejects(timing.startMeasured(first, null, false, habitNow, wrong), /unavailable/);
+  const active = (await timing.startMeasured(first, null, false, habitNow, block)).activeTimer!;
+  assert.equal(active.blockId, block.id);
+  const moved = await mutate({ kind: 'schedule', id: block.id, revision: block.revision, startMinute: 730, endMinute: 790 }, habitNow + 1000);
+  assert.equal((await readWorkspaceSnapshot(db)).activeTimer?.blockId, block.id);
+  const done = (await step(run, 'complete', 'one', undefined, habitNow + 65_000)).run!;
+  const second = { ...first, stepId: 'two' } as const;
+  await assert.rejects(timing.startMeasured(second, null, false, habitNow + 70_000, block), /changed/);
+  await timing.startMeasured(second, null, false, habitNow + 70_000, moved);
+  const duplicate = await mutate({ kind: 'duplicate', id: block.id, revision: moved.revision, draft }, habitNow + 75_000);
+  const deleted = await mutate({ kind: 'delete', id: block.id, revision: moved.revision }, habitNow + 80_000);
+  assert.equal((await readWorkspaceSnapshot(db)).activeTimer, null);
+  const restored = await mutate({ kind: 'undo', id: block.id, revision: deleted.revision }, habitNow + 81_000);
+  await step(done, 'complete', 'two', undefined, habitNow + 82_000);
+  const sessions = JSON.parse(await exportWorkspaceJSON(db)).measuredSessions;
+  assert.deepEqual(sessions.map((item: { blockId: string }) => item.blockId), [block.id, block.id]);
+  assert.equal(measuredBlockTime(restored, [...sessions, sessions[0]], null, habitNow).finalized, 75);
+  assert.equal(measuredBlockTime(duplicate, sessions, null, habitNow).finalized, 0);
+  assert.equal((await history(habit.id)).entries[0].value, 65);
+  const relinked = await mutate({ kind: 'edit', id: block.id, revision: restored.revision,
+    draft: { ...draft, association: { kind: 'habit', id: habit.id } } }, habitNow + 90_000);
+  assert.equal(relinked.association?.kind, 'habit');
+  const exact = await exportWorkspaceJSON(db);
+  await replaceWorkspace({ kind: 'import', json: exact }, INITIAL_GENERATION, db);
+  assert.deepEqual(JSON.parse(await exportWorkspaceJSON(db)).measuredSessions, sessions);
+  await assert.rejects(mutate({ kind: 'delete', id: block.id, revision: relinked.revision }), /workspace changed/);
+});
+
+test('entity goal methods distinguish qualification, canonical time, weighted opportunities, and explicit run completion', async () => {
+  const { db, write, create, start, step, operate, history } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write(durationHabit)).habit!;
+  const flex = (await write({ ...durationHabit, metadata: { name: 'Weekly' }, configuration: {
+    schedule: { kind: 'weekly', quota: 3 }, measurement: { kind: 'binary' },
+  } })).habit!;
+  const routine = await create();
+  const links = { habitIds: [habit.id, flex.id], routineIds: [routine.id] };
+  const add = async (record: Goal) => writeGoal(INITIAL_GENERATION, { kind: 'create', record }, db, habitNow);
+  await add(linkedGoal('qualifies', 'habit-completions', links, 'days'));
+  await add(linkedGoal('timed', 'habit-duration', links, 'minutes'));
+  await add(linkedGoal('weekly', 'habit-consistency', links, '%'));
+  await add(linkedGoal('runs', 'routine-completions', links, 'runs'));
+  await add(linkedGoal('dated', 'habit-completions', links, 'days', { type: 'daily' }));
+  await assert.rejects(add(linkedGoal('duplicates', 'habit-duration', { habitIds: [habit.id, habit.id] }, 'minutes')), /duplicate|association/i);
+  const log = (value: number) => write({ kind: 'log', id: habit.id, date: habitDay, operationId: 'log-' + value, value }, habitNow + value * 1000);
+  await log(30);
+  assert.equal((await portableGoal(db, 'qualifies', habitNow + 31_000)).progress.value, 0);
+  const empty = await portableGoal(db, 'weekly', habitNow + 31_000);
+  assert.equal(empty.progress.unavailable, true);
+  await log(60);
+  const timer = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const started = (await timer.startMeasured({ kind: 'habit', habitId: habit.id }, null, false, habitNow + 70_000)).activeTimer!;
+  await timer.stopTimer(habitNow + 100_000, started);
+  assert.equal((await portableGoal(db, 'qualifies', habitNow + 101_000)).progress.value, 1);
+  assert.equal((await portableGoal(db, 'timed', habitNow + 101_000)).progress.value, 0.5);
+  const interrupted = await start(routine);
+  await operate({ kind: 'end', id: interrupted.id, revision: interrupted.revision }, habitNow + 101_000);
+  const second = await start(routine, habitDay, habitNow + 102_000);
+  const complete = (await step(second, 'complete', 'one', undefined, habitNow + 103_000)).run!;
+  assert.equal((await portableGoal(db, 'runs', habitNow + 103_000)).progress.value, 0);
+  await operate({ kind: 'finish', id: complete.id, revision: complete.revision }, habitNow + 104_000);
+  assert.equal((await portableGoal(db, 'runs', habitNow + 104_000)).progress.value, 1);
+  const tomorrow = Date.parse('2024-02-29T12:00:00Z');
+  await write({ kind: 'log', id: flex.id, date: '2024-02-29', operationId: 'weekly-check', value: 1 }, tomorrow);
+  await write({ kind: 'skip', id: habit.id, date: '2024-03-01', skipped: true, revision: null }, Date.parse('2024-03-01T12:00:00Z'));
+  const nextWeek = Date.parse('2024-03-04T12:00:00Z');
+  const weekly = (await portableGoal(db, 'weekly', nextWeek)).progress;
+  assert.deepEqual([weekly.completed, weekly.eligible, weekly.value], [2, 7, 2 / 7 * 100]);
+  const entry = (await history(habit.id)).entries[0];
+  await write({ kind: 'correct', id: habit.id, date: habitDay, operationId: 'remove', value: 0, revision: entry.revision }, nextWeek);
+  const corrected = (await history(habit.id)).entries[0];
+  await write({ kind: 'correct', id: habit.id, date: habitDay, operationId: 'restore-unknown', value: 70, revision: corrected.revision }, nextWeek);
+  assert.equal((await history(habit.id)).entries[0].qualifiedAt, undefined);
+  assert.equal((await portableGoal(db, 'qualifies', nextWeek)).progress.value, 2);
+  const dated = (await portableGoal(db, 'dated', nextWeek)).goal;
+  assert.deepEqual(dated.history?.map(({ value }) => value), [1, 1]);
+});
+
+test('overdue measured Focus, receipts and frozen goals commit or roll back together under competing closure', async () => {
+  const { db, write, history, failNextWrite } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write({ ...durationHabit, configuration: { ...durationHabit.configuration, startDate: '2024-02-26' } })).habit!;
+  const goal = linkedGoal('focus', 'habit-duration', { habitIds: [habit.id] }, 'minutes', { type: 'daily' });
+  const qualifies = linkedGoal('focus-check', 'habit-completions', { habitIds: [habit.id] }, 'days', { type: 'daily' });
+  const start = goalMidnight('2024-02-29', goalZone()) - 35 * 60_000;
+  for (const record of [goal, qualifies]) await writeGoal(INITIAL_GENERATION, { kind: 'create', record }, db, start);
+  const timer = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const owner = { kind: 'habit', habitId: habit.id } as const;
+  await timer.runFocusAction({ type: 'select-measured', owner }, null, start);
+  await timer.runFocusAction({ type: 'start', expectedTimer: null }, (await readWorkspaceSnapshot(db)).focus!.revision, start);
+  const boundary = start + 35 * 60_000;
+  failNextWrite('goals');
+  await assert.rejects(reconcileGoals(INITIAL_GENERATION, boundary, db), /Injected/);
+  assert.equal((await readWorkspaceSnapshot(db)).focus?.status, 'running');
+  assert.equal((await history(habit.id)).entries.length, 0);
+  await Promise.all([reconcileGoals(INITIAL_GENERATION, boundary, db), timer.reconcileFocusDeadline(boundary + 1000)]);
+  const workspace = await readWorkspaceSnapshot(db);
+  assert.equal(workspace.focus?.phase, 'break');
+  assert.equal(workspace.activeTimer, null);
+  assert.deepEqual(workspace.data.goals.map((record) => record.history?.map(({ value }) => value)), [[25], [1]]);
+  assert.equal(JSON.parse(await exportWorkspaceJSON(db)).measuredSessions.length, 1);
+});
+
+test('a replayed habit receipt still invalidates other tabs when its transaction settles measured Focus and closes goals', async () => {
+  const { db, write } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write({ ...durationHabit, configuration: { ...durationHabit.configuration, startDate: '2024-02-26' } })).habit!;
+  const boundary = goalMidnight('2024-02-29', goalZone());
+  const start = boundary - 35 * 60_000;
+  const log = { kind: 'log', id: habit.id, date: new Date(start).toISOString().slice(0, 10),
+    operationId: 'replayed-habit-receipt', value: 30 } as const;
+  await write(log, start);
+  const goal = linkedGoal('retry-focus', 'habit-duration', { habitIds: [habit.id] }, 'minutes', { type: 'daily' });
+  await writeGoal(INITIAL_GENERATION, { kind: 'create', record: goal }, db, start);
+  const timer = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const owner = { kind: 'habit', habitId: habit.id } as const;
+  await timer.runFocusAction({ type: 'select-measured', owner }, null, start);
+  await timer.runFocusAction({ type: 'start', expectedTimer: null }, (await readWorkspaceSnapshot(db)).focus!.revision, start);
+
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const notices: string[][] = [];
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    setItem: (key: string, value: string) => { notices.push([key, value]); },
+  } });
+  try {
+    await write(log, boundary);
+    const settled = await readWorkspaceSnapshot(db);
+    assert.equal(settled.activeTimer, null);
+    assert.equal(settled.data.goals[0].history?.[0].value, 25);
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0][0], 'daymark_active_task_timer');
+    assert.ok(notices[0][1].startsWith('habits:'));
+    await write(log, boundary + 1);
+    assert.equal(notices.length, 1);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
+});
+
+test('habit and routine deletion detach plans and goals atomically, and undo preserves intervening planner edits', async () => {
+  const { db, write, create, operate, failNextWrite } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write(durationHabit)).habit!;
+  const routine = await create();
+  const planner = (operation: Parameters<typeof writeTimeBlock>[1], now = habitNow) => writeTimeBlock(INITIAL_GENERATION, operation, db, now);
+  const start = { localDate: habitDay, startMinute: 540, endMinute: 570, notes: 'Saved notes' };
+  const habitDraft = { ...start, type: 'personal', association: { kind: 'habit', id: habit.id } } as const;
+  const habitBlock = await planner({ kind: 'create', draft: habitDraft });
+  const routineBlock = await planner({ kind: 'create', draft: { ...start, type: 'activity',
+    startMinute: 570, endMinute: 600, association: { kind: 'routine', id: routine.id } } });
+  const capacity = measureSchedule([habitBlock, routineBlock], [{ startMinute: 540, endMinute: 630 }]);
+  assert.deepEqual([capacity.occupied, capacity.general, capacity.calendarReserved, capacity.free, capacity.overlapping], [60, 30, 30, 30, 0]);
+  const links = { habitIds: [habit.id], routineIds: [routine.id] };
+  const goal = linkedGoal('links', 'habit-duration', links, 'minutes');
+  await writeGoal(INITIAL_GENERATION, { kind: 'create', record: goal }, db, habitNow);
+  const coordinator = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const owner = { kind: 'habit', habitId: habit.id } as const;
+  await coordinator.startMeasured(owner, null, false, habitNow, habitBlock);
+  const removing = { kind: 'delete', confirmed: true, id: habit.id, revision: habit.revision } as const;
+  failNextWrite('goals');
+  await assert.rejects(write(removing, habitNow + 10_000), /Injected/);
+  assert.equal((await readWorkspaceSnapshot(db)).activeTimer?.blockId, habitBlock.id);
+  assert.equal((await db.getAll('measuredSessions')).length, 0);
+  const { deletion } = await write(removing, habitNow + 20_000);
+  const detached = (await db.getAll('timeBlocks')).find(({ id }) => id === habitBlock.id)!;
+  assert.equal(detached.association, undefined);
+  assert.equal(detached.title, 'Read');
+  assert.equal(detached.notes, 'Saved notes');
+  assert.equal((await db.getAll('measuredSessions'))[0].blockId, habitBlock.id);
+  assert.equal((await readWorkspaceSnapshot(db)).activeTimer, null);
+  assert.deepEqual((await db.getAll('goals'))[0].associations?.habitIds, []);
+  await planner({ kind: 'schedule', id: habitBlock.id, revision: detached.revision, startMinute: 615, endMinute: 645 }, habitNow + 22_000);
+  await write({ kind: 'undo-delete', deletion: deletion! }, habitNow + 23_000);
+  assert.equal((await db.getAll('timeBlocks')).find(({ id }) => id === habitBlock.id)?.association, undefined);
+  assert.deepEqual((await db.getAll('goals'))[0].associations?.habitIds, [habit.id]);
+  const removal = await operate({ kind: 'delete', id: routine.id, revision: routine.revision, confirmed: true }, habitNow + 24_000);
+  assert.equal((await db.getAll('timeBlocks')).find(({ id }) => id === routineBlock.id)?.association, undefined);
+  assert.deepEqual((await db.getAll('goals'))[0].associations?.routineIds, []);
+  await operate({ kind: 'undo-delete', deletion: removal.deletion! }, habitNow + 25_000);
+  assert.deepEqual((await db.getAll('timeBlocks')).find(({ id }) => id === routineBlock.id)?.association, routineBlock.association);
+  const backup = JSON.parse(await exportWorkspaceJSON(db));
+  backup.timeBlocks.find(({ id }: { id: string }) => id === routineBlock.id).association.id = 'missing-live-routine';
+  await assert.rejects(replaceWorkspace({ kind: 'import', json: JSON.stringify(backup) }, INITIAL_GENERATION, db), /routine|association/i);
+  assert.equal((await readWorkspaceSnapshot(db)).generation, INITIAL_GENERATION);
+});
+
+test('measured goal time clips one canonical session across periods independently of the habit and planner dates', async () => {
+  const { db, write } = routineHarness();
+  setDefaultDbGetter(async () => db);
+  const habit = (await write({ ...durationHabit, timezone: 'Pacific/Auckland' })).habit!;
+  const boundary = goalMidnight('2024-03-01', goalZone());
+  const record = linkedGoal('midnight', 'habit-duration', { habitIds: [habit.id] }, 'minutes', { type: 'daily' });
+  await writeGoal(INITIAL_GENERATION, { kind: 'create', record }, db, boundary - 60_000);
+  const block = await writeTimeBlock(INITIAL_GENERATION, { kind: 'create', draft: { type: 'activity', localDate: '2024-03-02',
+    startMinute: 600, endMinute: 630, association: { kind: 'habit', id: habit.id } } }, db, boundary - 50_000);
+  const timer = new TimerCoordinator().forWorkspace(INITIAL_GENERATION);
+  const active = (await timer.startMeasured({ kind: 'habit', habitId: habit.id }, null, false, boundary - 30_000, block)).activeTimer!;
+  await timer.stopTimer(boundary + 45_000, active);
+  const current = await portableGoal(db, 'midnight', boundary + 46_000);
+  assert.deepEqual(current.goal.history?.map(({ value }) => value), [0.5]);
+  assert.equal(current.progress.value, 0.75);
+  const sessions = await db.getAll('measuredSessions');
+  assert.equal(measuredBlockTime(block, sessions, null, boundary).onDate, 0);
+  assert.equal(measuredBlockTime(block, sessions, null, boundary).actual, 75);
+});
 
 test('goal associations combine project, direct and nominal series links, then apply exclusions', async () => {
   const { db } = database();

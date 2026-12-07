@@ -1,6 +1,31 @@
 import { useId, useState } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
 import type { GoalAssociations } from '../types';
+import { usePlannerEntities } from '../utils/usePlannerEntities';
+
+export function EntityGoalAssociationsEditor({ kind, links, onChange }: {
+  kind: 'habit' | 'routine'; links: GoalAssociations; onChange: (next: GoalAssociations) => void;
+}) {
+  const { workspaceGeneration } = useOrganiser();
+  const { entities, error } = usePlannerEntities(workspaceGeneration);
+  const key = kind === 'habit' ? 'habitIds' : 'routineIds';
+  const options = kind === 'habit' ? entities?.habits : entities?.routines;
+  const checked = links[key] ?? [];
+  return <fieldset className="goal-associations">
+    <legend>{kind === 'habit' ? 'Linked habits' : 'Linked routines'}</legend>
+    {error && <p role="alert">{error}</p>}
+    {!options && !error && <p role="status">Loading associations…</p>}
+    {options?.length === 0 && <p>No {kind === 'habit' ? 'habits' : 'routines'} in this workspace.</p>}
+    <div className="goal-link-list">
+      {options?.map(({ id, name, archivedAt }) => <label key={id} className="management-check">
+        <input type="checkbox" checked={checked.includes(id)} onChange={(event) => onChange({
+          ...links, [key]: event.target.checked ? [...checked, id] : checked.filter((entry) => entry !== id),
+        })} />
+        {name}{archivedAt ? ' (archived)' : ''}
+      </label>)}
+    </div>
+  </fieldset>;
+}
 
 export function GoalAssociationsEditor({ links, onChange }: {
   links: GoalAssociations;

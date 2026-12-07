@@ -10,11 +10,12 @@ import { timeBlockTitle } from '../utils/timeBlocks';
 interface Props {
   block: TimeBlock;
   task?: Task;
+  priorMeasured?: number;
   onClose: () => void;
   onEditTask: (task: Task) => void;
 }
 
-export function BlockTracking({ block, task, onClose, onEditTask }: Props) {
+export function BlockTracking({ block, task, priorMeasured, onClose, onEditTask }: Props) {
   const { activeTimer, focusWorkflow, startBlockTimer, openBlockFocus, pauseTimer, resumeTimer, stopTimer } = useOrganiser();
   const id = useId();
   const modal = useModalFocus({ isOpen: true, onClose });
@@ -66,6 +67,7 @@ export function BlockTracking({ block, task, onClose, onEditTask }: Props) {
         <div><dt>Actual minus planned</dt><dd>{metrics.difference < 0 ? '−' : '+'}{show(Math.abs(metrics.difference))}</dd></div>
         <div><dt>Recorded overtime</dt><dd>{show(metrics.overtime)}</dd></div>
       </dl>
+      {!!priorMeasured && <p className="planner-help">Recorded habit or routine time from a prior link: {show(priorMeasured)}</p>}
       {totals && <details><summary>Task totals</summary>
         <dl className="planner-tracking-metrics" aria-live="off">
           <div><dt>Estimate</dt><dd>{show(totals.estimated)}</dd></div>

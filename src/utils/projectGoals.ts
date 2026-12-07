@@ -2,6 +2,7 @@ import { validateMilestones } from './milestones.ts';
 import type { Goal, GoalConfiguration, GoalPeriod, Project } from '../types/index.ts';
 import { isCalendarDate } from './taskUtils.ts';
 import { GOAL_METHODS, goalDate, goalPeriodId, makeGoalPeriod } from './goalTracking.ts';
+import { isEntityGoal } from './entityGoals.ts';
 
 export const PROJECT_STATUSES = {
   'not-started': 'Not started', 'in-progress': 'In progress', 'on-hold': 'On hold', completed: 'Completed',
@@ -41,12 +42,15 @@ export function validateGoalConfiguration(configuration: GoalConfiguration) {
   const method = configuration.tracking === undefined ? 'manual' : configuration.tracking?.method;
   if (!method || !Object.hasOwn(GOAL_METHODS, method)) throw new Error('Invalid goal tracking method.');
   if (typeof configuration.unit !== 'string' ||
-    (method === 'tracked-time' && !['minutes', 'hours'].includes(configuration.unit)) ||
-    (method === 'completion-percent' && configuration.unit !== '%') ||
+    ((method === 'tracked-time' || method === 'habit-duration') && !['minutes', 'hours'].includes(configuration.unit)) ||
+    ((method === 'completion-percent' || method === 'habit-consistency') && configuration.unit !== '%') ||
+    (method === 'habit-completions' && configuration.unit !== 'days') ||
+    (method === 'routine-completions' && configuration.unit !== 'runs') ||
     (method === 'milestone-count' && configuration.unit !== 'milestones')) throw new Error('Invalid goal unit.');
   if (!Number.isFinite(configuration.targetCount) || configuration.targetCount <= 0 ||
-    (method === 'completion-percent' && configuration.targetCount > 100)) throw new Error('Enter a valid goal target greater than zero.');
-  if (method === 'task-count' && !Number.isSafeInteger(configuration.targetCount)) throw new Error('Use a whole number of tasks as the target.');
+    ((method === 'completion-percent' || method === 'habit-consistency') && configuration.targetCount > 100)) throw new Error('Enter a valid goal target greater than zero.');
+  if ((method === 'task-count' || method === 'habit-completions' || method === 'routine-completions') &&
+    !Number.isSafeInteger(configuration.targetCount)) throw new Error('Use a whole number as the target.');
   if (method === 'milestone-count' && !Number.isSafeInteger(configuration.targetCount)) {
     throw new Error('Use a whole number of milestones as the target.');
   }
@@ -97,6 +101,8 @@ export function validateGoal(goal: Goal, persisted = true) {
     validateIds(links.taskIds);
     validateIds(links.projectIds);
     validateIds(links.excludedTaskIds);
+    if (links.habitIds !== undefined) validateIds(links.habitIds);
+    if (links.routineIds !== undefined) validateIds(links.routineIds);
     if (!Array.isArray(links.series) || !links.series.every((link) => link && identity(link.id) && date(link.from))) {
       throw new Error('Invalid recurring-series links.');
     }
@@ -129,14 +135,30 @@ export function validateGoal(goal: Goal, persisted = true) {
       if (summary.configuration.tracking?.method === 'milestone-count' && !Number.isSafeInteger(summary.value)) {
         throw new Error('Invalid completed milestone count in goal history.');
       }
-      const hasCounts = summary.configuration.tracking?.method === 'completion-percent';
+      const method = summary.configuration.tracking?.method;
+      const hasCounts = method === 'completion-percent' || method === 'habit-consistency';
+      if ((method === 'habit-completions' || method === 'routine-completions') && !Number.isSafeInteger(summary.value)) {
+        throw new Error('Invalid completion count in goal history.');
+      }
+      if (summary.sources !== undefined) {
+        const kind = method === 'routine-completions' ? 'routine' : 'habit';
+        if (!isEntityGoal(method) || !Array.isArray(summary.sources) ||
+          !summary.sources.every((source) => source && source.kind === kind && identity(source.id) && identity(source.label))) {
+          throw new Error('Invalid goal history sources.');
+        }
+        validateIds(summary.sources.map(({ id }) => id));
+      }
       if (keys.has(summary.period.id) || summary.period.end === null || !nonnegative(summary.value) ||
         summary.achieved !== (summary.value >= summary.configuration.targetCount) ||
         !['period-end', 'configuration-change'].includes(summary.reason) ||
         (hasCounts && (!nonnegative(summary.eligible) || !nonnegative(summary.completed) ||
           !Number.isInteger(summary.eligible) || !Number.isInteger(summary.completed) || summary.completed > summary.eligible ||
           summary.value !== (summary.eligible ? summary.completed / summary.eligible * 100 : 0))) ||
-        (!hasCounts && (summary.eligible !== undefined || summary.completed !== undefined))) throw new Error('Invalid or duplicate goal summary.');
+        (!hasCounts && (summary.eligible !== undefined || summary.completed !== undefined)) ||
+        (method === 'habit-consistency' && (!summary.eligible) !== (summary.unavailable === true)) ||
+        (summary.unavailable !== undefined && (method !== 'habit-consistency' || summary.unavailable !== true))) {
+        throw new Error('Invalid or duplicate goal summary.');
+      }
       if (goal.period?.id === summary.period.id && !goal.period.closed) throw new Error('An open goal period cannot already be in history.');
       keys.add(summary.period.id);
     }

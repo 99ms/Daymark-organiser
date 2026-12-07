@@ -1,5 +1,6 @@
 import { EMPTY_ASSOCIATIONS, GOAL_METHODS } from '../utils/goalTracking';
-import { GoalAssociationsEditor } from './GoalAssociationsEditor';
+import { EntityGoalAssociationsEditor, GoalAssociationsEditor } from './GoalAssociationsEditor';
+import { isEntityGoal, isHabitGoal } from '../utils/entityGoals';
 import { useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { Goal, GoalConfiguration, GoalMethod, Milestone, MilestoneFields, Project } from '../types';
@@ -106,8 +107,10 @@ export function GoalEditor({ goal, onClose, onSave }: EditorProps & {
   const [links, setLinks] = useState(goal?.associations ?? EMPTY_ASSOCIATIONS);
   const [status, setStatus] = useState(goal?.status ?? 'active');
   const taskMethods = ['task-count', 'completion-percent', 'tracked-time'];
-  const showLinks = taskMethods.includes(method) || taskMethods.includes(activeMethod);
-  const countTarget = method === 'task-count' || method === 'milestone-count';
+  const showTaskLinks = taskMethods.includes(method);
+  const showLinks = showTaskLinks || isEntityGoal(method);
+  const countTarget = ['task-count', 'milestone-count', 'habit-completions', 'routine-completions'].includes(method);
+  const percentage = method === 'completion-percent' || method === 'habit-consistency';
   const startsNewMeasurement = goal?.type === 'long-term' && (method !== activeMethod || cadence !== goal.type);
   const showCurrent = !startsNewMeasurement && activeMethod === 'manual' && (goal || method === 'manual');
   return (
@@ -118,7 +121,8 @@ export function GoalEditor({ goal, onClose, onSave }: EditorProps & {
         ...details(fields),
         title: String(fields.get('title')).trim(),
         type: cadence,
-        unit: method === 'completion-percent' ? '%' : method === 'task-count' ? 'tasks' : method === 'milestone-count' ? 'milestones' : String(fields.get('unit')).trim(),
+        unit: percentage ? '%' : method === 'task-count' ? 'tasks' : method === 'milestone-count' ? 'milestones' :
+          method === 'habit-completions' ? 'days' : method === 'routine-completions' ? 'runs' : String(fields.get('unit')).trim(),
         targetCount: Number(fields.get('target')),
         currentCount: showCurrent ? Number(fields.get('progress')) : goal?.currentCount ?? 0,
         status: status === 'completed' && cadence !== 'long-term' ? 'active' : status,
@@ -152,15 +156,20 @@ export function GoalEditor({ goal, onClose, onSave }: EditorProps & {
       </div>
       {goal && goal.type !== 'long-term' && <p className="management-meta">Changes to dates, cadence, method, target and unit apply at the next active period boundary. Links apply immediately.</p>}
       <div className="management-fields">
-        <label>Target<input name="target" type="number" step={countTarget ? 1 : 'any'} min={countTarget ? 1 : 0} max={method === 'completion-percent' ? 100 : undefined}
+        <label>Target<input name="target" type="number" step={countTarget ? 1 : 'any'} min={countTarget ? 1 : 0} max={percentage ? 100 : undefined}
           required defaultValue={configured?.targetCount ?? 5} /></label>
         {method === 'manual' && <label>Unit<input name="unit" defaultValue={configured?.unit ?? 'tasks'} /></label>}
-        {method === 'tracked-time' && <label>Time unit<select name="unit" defaultValue={configured?.unit === 'hours' ? 'hours' : 'minutes'}>
+        {(method === 'tracked-time' || method === 'habit-duration') && <label>Time unit<select name="unit" defaultValue={configured?.unit === 'hours' ? 'hours' : 'minutes'}>
           <option value="minutes">Minutes</option><option value="hours">Hours</option>
         </select></label>}
         {showCurrent && <label>Current manual progress<input name="progress" type="number" step="any" min="0" required defaultValue={goal?.currentCount ?? 0} /></label>}
       </div>
-      {showLinks && <GoalAssociationsEditor links={links} onChange={setLinks} />}
+      {showTaskLinks && <GoalAssociationsEditor links={links} onChange={setLinks} />}
+      {isEntityGoal(method) && <EntityGoalAssociationsEditor kind={isHabitGoal(method) ? 'habit' : 'routine'} links={links} onChange={setLinks} />}
+      {method === 'habit-completions' && <p className="management-meta">Each qualifying habit date counts once. A dated period requires a recorded completion time.</p>}
+      {method === 'habit-duration' && <p className="management-meta">Counts saved timer intervals, including time attributed from linked routine steps. Manual logs, planned durations and Focus breaks are excluded.</p>}
+      {method === 'habit-consistency' && <p className="management-meta">Combines completed and eligible opportunities before dividing. Fixed schedules count when each day closes. Flexible quotas count when their week closes. Periods without closed opportunities are unavailable.</p>}
+      {method === 'routine-completions' && <p className="management-meta">Each explicitly finished run with all required steps completed counts once.</p>}
     </ManagementEditor>
   );
 }

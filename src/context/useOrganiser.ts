@@ -1,10 +1,13 @@
 import type { MilestoneChange } from '../utils/milestones';
 import type { OccurrenceSlot, RecurringSeries } from '../types';
 import type { goalProgress } from '../utils/goalTracking';
-import type { MinuteInterval, TimeBlock, TimeBlockDraft } from '../types/index.ts';
+import type { EntityDestination, MinuteInterval, TimeBlock, TimeBlockDraft } from '../types/index.ts';
+import type { OverviewLayoutChange } from '../utils/overviewWidgets';
+import type { EntityGoalData } from '../utils/entityGoals';
 import { createContext, useContext } from 'react';
 import type { FocusCommand, FocusWorkflow } from '../utils/focusWorkflow';
 import type { SafetySnapshot } from '../services/db';
+import type { MeasuredOwner } from '../types/measuredTime';
 import type {
   Task,
   Priority,
@@ -48,6 +51,7 @@ interface OrganiserContextType {
   recurringSeries: RecurringSeries[];
   occurrenceSlots: OccurrenceSlot[];
   goalProgressById: ReadonlyMap<string, ReturnType<typeof goalProgress>>;
+  entityGoalData: EntityGoalData | undefined;
   notes: Note[];
   templates: TaskTemplate[];
   settings: UserSettings;
@@ -71,6 +75,14 @@ interface OrganiserContextType {
   unarchiveTask: (id: string) => Promise<void>;
 
   activeTimer: ActiveTimerState | null;
+  measuredDestination: { owner: MeasuredOwner } | null;
+  clearMeasuredDestination: () => void;
+  navigateMeasured: (owner: MeasuredOwner) => void;
+  startMeasuredTimer: (owner: MeasuredOwner, block?: TimeBlock) => Promise<void>;
+  openMeasuredFocus: (owner: MeasuredOwner, block?: TimeBlock) => Promise<void>;
+  plannerDestination: EntityDestination | null;
+  openPlannerEntity: (link: EntityDestination) => void;
+  clearPlannerDestination: () => void;
   startBlockTimer: (block: TimeBlock) => Promise<void>;
   openBlockFocus: (block: TimeBlock) => Promise<void>;
   startTimer: (taskId: string) => Promise<void>;
@@ -101,6 +113,7 @@ interface OrganiserContextType {
   deleteNote: (id: string) => Promise<void>;
   addTemplate: (template: TaskTemplate) => Promise<void>;
   updateSettings: (newSettings: Partial<UserSettings>) => Promise<void>;
+  changeOverviewLayout: (change: OverviewLayoutChange) => void;
 
   addToast: (message: string, type?: ToastMessage['type'], undoAction?: () => void) => void;
   removeToast: (id: string) => void;

@@ -6,6 +6,8 @@ import type {
 import { focusTimerEnd, type FocusWorkflow } from './focusWorkflow.ts';
 import { createFinalizedSession } from './timerUtils.ts';
 import { distinctSessions, sessionSecondsInDay } from './plannerTracking.ts';
+import { entityGoalActivity, entityGoalLabels, entityGoalProgress, isEntityGoal, measuredGoalLive, measuredUnits,
+  type EntityActivity, type EntityGoalData } from './entityGoals.ts';
 
 type WeekStart = UserSettings['startOfWeek'];
 const DAY = 86_400_000;
@@ -13,6 +15,8 @@ const calendars = new Map<string, Intl.DateTimeFormat>();
 export const EMPTY_ASSOCIATIONS: GoalAssociations = { taskIds: [], projectIds: [], series: [], excludedTaskIds: [] };
 export const GOAL_METHODS = {
   manual: 'Manual', 'task-count': 'Completed tasks', 'completion-percent': 'Task completion percentage', 'tracked-time': 'Tracked time', 'milestone-count': 'Completed milestones',
+  'habit-completions': 'Qualifying habit completions', 'habit-duration': 'Recorded habit duration',
+  'habit-consistency': 'Habit consistency percentage', 'routine-completions': 'Completed routines',
 };
 
 function calendar(zone: string) {
@@ -90,7 +94,7 @@ export function makeGoalPeriod(configuration: GoalConfiguration, at: number, zon
     ...(floor !== undefined && start !== null && floor <= start ? { floor } : {}) };
 }
 
-export interface GoalSources {
+export interface GoalSources extends EntityGoalData {
   tasks: Task[];
   slots: readonly OccurrenceSlot[];
   active?: ActiveTimerState | null;
@@ -125,13 +129,18 @@ export function goalProgress(goal: Goal, sources: GoalSources, now?: number, per
   const method = goal.tracking?.method ?? 'manual';
   const frozen = period?.closed && goal.history?.find((summary) => summary.period.id === period.id);
   const result = (value: number, eligible?: number, completed?: number, provisional = 0) => ({
-    value, eligible, completed, provisional, percent: Math.round(value / goal.targetCount * 100),
+    value, eligible, completed, provisional, unavailable: method === 'habit-consistency' && !eligible,
+    percent: Math.round(value / goal.targetCount * 100),
     remaining: Math.max(0, goal.targetCount - value),
   });
   if (period?.closed) return result(frozen ? frozen.value : 0, frozen ? frozen.eligible : undefined, frozen ? frozen.completed : undefined);
   if (method === 'manual') return result(goal.currentCount);
   const start = period?.start ?? -Infinity;
   const end = period?.end ?? Infinity;
+  if (isEntityGoal(method)) {
+    const measured = entityGoalProgress(goal, sources, start, end, now ?? Date.now(), now !== undefined);
+    return result(measured.value, measured.eligible, measured.completed, measured.provisional);
+  }
   if (method === 'milestone-count') {
     return result((goal.milestones ?? []).filter((milestone) => {
       const at = milestoneTime(milestone);
@@ -166,11 +175,17 @@ export function goalProgress(goal: Goal, sources: GoalSources, now?: number, per
 export function goalProgressMap(goals: Goal[], sources: GoalSources) {
   const slots = indexSlots(sources.slots);
   return new Map(goals.map((goal) => [goal.id, goalProgress(goal, sources, undefined, goal.period,
-    goal.tracking?.method && goal.tracking.method !== 'manual' && goal.tracking.method !== 'milestone-count' ? goalMembership(goal, sources, slots) : [])]));
+    goal.tracking?.method && !isEntityGoal(goal.tracking.method) && goal.tracking.method !== 'manual' &&
+      goal.tracking.method !== 'milestone-count' ? goalMembership(goal, sources, slots) : [])]));
 }
 
 export function provisionalGoalTime(goal: Goal, active: ActiveTimerState, focus: FocusWorkflow | null, now: number) {
   if (goal.period?.closed) return 0;
+  if (goal.tracking?.method === 'habit-duration') {
+    const live = measuredGoalLive(goal, { tasks: [], slots: [], active, focus }, now);
+    return measuredUnits(live ? sessionSecondsInDay(live, goal.period?.start ?? -Infinity, goal.period?.end ?? Infinity) : 0, goal.unit);
+  }
+  if (active.owner) return 0;
   const segment = createFinalizedSession(active, focusTimerEnd(focus, active, now));
   if (!segment) return 0;
   return sessionSecondsInDay(segment, goal.period?.start ?? -Infinity, goal.period?.end ?? Infinity) / secondsUnit(goal.unit);
@@ -181,19 +196,18 @@ export function summarizeGoal(goal: Goal, period: GoalPeriod, sources: GoalSourc
   const current = goalProgress(goal, sources, now, evaluationPeriod, members);
   const value = current.value + current.provisional;
   return { period, configuration: goalConfiguration(goal), value, achieved: value >= goal.targetCount,
-    ...(current.eligible === undefined ? {} : { eligible: current.eligible, completed: current.completed }), reason };
+    ...(current.eligible === undefined ? {} : { eligible: current.eligible, completed: current.completed }),
+    ...(current.unavailable ? { unavailable: true } : {}),
+    ...(isEntityGoal(goal.tracking?.method) ? { sources: entityGoalLabels(goal, sources) } : {}), reason };
 }
 
-type Activity = {
-  from: number;
-  through: number;
-  session?: TimerSession;
-};
+type Activity = EntityActivity;
 
 /** Expired count/time periods can use a moving window over retained events. */
 function periodActivity(goal: Goal, sources: GoalSources, now: number) {
   const events: Activity[] = [];
   const method = goal.tracking?.method;
+  if (isEntityGoal(method)) return entityGoalActivity(goal, sources, now).sort((a, b) => a.from - b.from);
   if (method === 'milestone-count') {
     return (goal.milestones ?? []).flatMap((milestone) => {
       const time = milestoneTime(milestone);
@@ -231,12 +245,23 @@ function expiredValue(goal: Goal, period: GoalPeriod, events: Activity[], cursor
     cursor.overlapping.push(events[cursor.index++]);
   }
   let value = 0;
+  let eligible = 0;
+  let completed = 0;
   cursor.overlapping = cursor.overlapping.filter((event) => {
     if (event.session) value += sessionSecondsInDay(event.session, start, end);
-    else if (event.from >= start) value++;
+    else if (event.from >= start) {
+      value++;
+      eligible += event.eligible ?? 0;
+      completed += event.completed ?? 0;
+    }
     return event.through >= end;
   });
-  return goal.tracking?.method === 'tracked-time' ? value / secondsUnit(goal.unit) : value;
+  if (goal.tracking?.method === 'habit-consistency') {
+    return { value: eligible ? completed / eligible * 100 : 0, eligible, completed,
+      ...(!eligible ? { unavailable: true as const } : {}) };
+  }
+  return { value: goal.tracking?.method === 'tracked-time' || goal.tracking?.method === 'habit-duration'
+    ? value / secondsUnit(goal.unit) : value };
 }
 
 export function goalNeedsReconcile(goal: Goal, now: number) {
@@ -270,16 +295,18 @@ export function advanceGoal(record: Goal, sources: GoalSources, now: number, fir
     const boundary = period.end!;
     const method = goal.tracking?.method ?? 'manual';
     let summary: GoalSummary;
-    if (method === 'task-count' || method === 'tracked-time' || method === 'milestone-count') {
-      const value = expiredValue(goal, period, events, cursor);
-      summary = { period, configuration: goalConfiguration(goal), value, achieved: value >= goal.targetCount, reason: 'period-end' };
+    if (method === 'task-count' || method === 'tracked-time' || method === 'milestone-count' || isEntityGoal(method)) {
+      const counts = expiredValue(goal, period, events, cursor);
+      summary = { period, configuration: goalConfiguration(goal), ...counts, achieved: counts.value >= goal.targetCount,
+        ...(isEntityGoal(method) ? { sources: entityGoalLabels(goal, sources) } : {}), reason: 'period-end' };
     } else {
       summary = summarizeGoal(goal, period, sources, boundary, 'period-end');
     }
-    if (summary.value > 0 || summary.achieved || (summary.eligible ?? 0) > 0) newHistory.push(summary);
     const pending = goal.pending?.effectiveAt === boundary ? goal.pending.configuration : undefined;
     const configuration = pending ?? goalConfiguration(goal);
-    if (configuration.deadline && goalMidnight(plusDays(configuration.deadline, 1), period.zone) <= boundary) {
+    const terminal = configuration.deadline && goalMidnight(plusDays(configuration.deadline, 1), period.zone) <= boundary;
+    if (summary.value > 0 || summary.achieved || (summary.eligible ?? 0) > 0 || (terminal && summary.unavailable)) newHistory.push(summary);
+    if (terminal) {
       return withHistory({ ...goal, period: { ...period, closed: true }, pending: undefined, revision: crypto.randomUUID() });
     }
     const next = { ...goal, ...configuration, currentCount: 0, completed: false, pending: undefined };
