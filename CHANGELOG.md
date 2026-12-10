@@ -5,6 +5,29 @@ All notable changes to the Daymark Organiser project will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-beta.1] - 2026-12-10
+
+### Added
+
+- Statistics provides six reports for recorded time, planner allocation, task completion and estimation, weighted habit consistency, routine outcomes, project effort, and current and frozen goal results.
+- Use trailing or custom date ranges, daily through monthly trends, previous-period comparisons, and applicable category, project, priority, activity and archive filters. Insights disclose the sample behind each observation.
+- Download report CSVs with inclusive date ranges, duration units, explicit denominators, and separate finalized and provisional values. CSV output preserves Unicode and escapes formula-like labels.
+
+### Correctness and compatibility
+
+- Time reports deduplicate canonical sessions, split work at zoned midnights, and report concurrent wall time through the saved interval endpoints. Manual habit duration additions stay separate from measured time. Task deadlines use local dates and times. Habit rates use closed eligible opportunities in the pinned calendar, and longest streaks use the selected dates. Routine execution reports use saved step labels and show unavailable estimates as blank in CSV.
+- Statistics loads lazily and reads retained records without rewriting history. IndexedDB remains v8. A backup downloaded from the published v0.4.0-beta.2 application imported successfully in the disposable production preview.
+
+### Verification and performance
+
+- 203 automated tests passed, including the 193-test baseline. Disposable Edge checked native CSV files from all six reports, five viewport widths, keyboard activation, built-in and custom themes, cross-tab foreground recovery, and workspace replacement while Statistics was open.
+- Minified JavaScript is 391.35 kB for the main entry, 452.94 kB for the entry plus preloads, and 764.62 kB total. Statistics loads in a separate 61.02 kB chunk. Sampled timer ticks opened zero IndexedDB transactions.
+
+### Known limitations
+
+- Historical estimates, plans and classifications use current retained records. The workspace lacks a complete event history for rescheduling, deleted records, and finalized Focus provenance. Undated legacy time cannot be allocated to dates.
+- Native Statistics verification used disposable Edge workspaces. Comprehensive screen-reader and custom-theme contrast checks, broader browser and operating-system coverage, physical sleep, and long-session profiling remain open.
+
 ## [0.4.0-beta.2] - 2026-12-07
 
 ### Added

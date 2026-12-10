@@ -1,6 +1,6 @@
 # Daymark Organiser
 
-[![Version v0.4.0-beta.2](https://img.shields.io/badge/version-v0.4.0--beta.2-blue)](CHANGELOG.md#040-beta2---2026-12-07)
+[![Version v0.5.0-beta.1](https://img.shields.io/badge/version-v0.5.0--beta.1-blue)](CHANGELOG.md#050-beta1---2026-12-10)
 
 Daymark is a local-first personal productivity manager. Plan your days, build habits, run routines, track time, and review progress across projects and goals. Daymark requires no account and keeps your workspace in your browser.
 
@@ -39,6 +39,14 @@ Focus Mode offers 25-minute work and five-minute break presets. Choose a task, d
 ## Overview and personalization
 
 Arrange, resize, and hide Overview widgets. Track active projects, goals, upcoming work, and daily priorities. Top Priorities, Upcoming Schedule, and Overdue Tasks have independent priority filters. Enable Today's Schedule, Today's Habits, Habit Consistency, or Today's Routines whenever you want them. Choose Light, Dark, or AMOLED, or create a custom theme in Settings.
+
+## Statistics and CSV exports
+
+Use Summary, Time, Planning, Tasks, Habits & Routines, and Projects & Goals to explore retained activity. Choose a 7-, 30-, or 90-day range or enter inclusive dates. Group trends by day, week, or month and compare with the preceding period of the same length. Category applies to tasks and habits, project and priority apply to tasks, and activity and archive filters apply where the report has the relevant owner information. Each report can download a CSV with its date range and units.
+
+Recorded time separates finalized sessions from a running segment, which remains provisional. Planning compares retained blocks with attributable work. Task estimation compares current estimates with retained lifetime recorded time for matched tasks. Habit consistency weights closed eligible opportunities. Routine completion uses terminal executions. Frozen goal results preserve their saved dates, targets and units.
+
+Statistics uses current classifications, plans, and estimates. Earlier classifications and estimates, rescheduling events, removed records and finalized Focus provenance are unavailable. Undated legacy time is shown separately from dated time. Blank CSV values represent missing or unavailable data.
 
 ---
 
@@ -139,7 +147,7 @@ Daymark stores your workspace locally in your browser using IndexedDB v8. Tasks,
 
 ## 🏷️ Beta Status
 
-This build is **v0.4.0-beta.2**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The [changelog](CHANGELOG.md#040-beta2---2026-12-07) covers the Habits and Routines release, migration verification, and known limitations.
+This build is **v0.5.0-beta.1**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The changelog covers the Statistics release, validation, and known limitations. [Changelog](CHANGELOG.md#050-beta1---2026-12-10)
 
 Cross-midnight plans require separate daily blocks. Habit timezone migration, standalone activity timers, background notifications, and PWA installation remain deferred. Comprehensive screen-reader and custom-theme contrast testing, broader browser and operating-system coverage, physical sleep, and long-session profiling remain open. Some daylight-saving-time boundaries and transaction failures were tested under simulated conditions. Completion timestamps synthesized by older versions have limited provenance.
 

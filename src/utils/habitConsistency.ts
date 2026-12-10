@@ -6,7 +6,7 @@ interface Opportunity { date: string; unit: StreakUnit; eligible: number; comple
 export interface HabitCounts { completed: number; eligible: number; partial: number }
 
 export function habitConsistency(habit: HabitDefinition, versions: readonly HabitVersion[], pauses: readonly HabitPause[],
-  entries: readonly HabitEntry[], today: string, from?: string, through = shiftHabitDate(today, -1)) {
+  entries: readonly HabitEntry[], today: string, from?: string, through = shiftHabitDate(today, -1), streakFrom = from) {
   const rules = [...versions].sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
   const daily = new Map(entries.map((entry) => [entry.localDate, entry]));
   const opportunities: Opportunity[] = [];
@@ -19,6 +19,7 @@ export function habitConsistency(habit: HabitDefinition, versions: readonly Habi
   function add(opportunity: Opportunity) {
     if (!opportunity.eligible) return;
     opportunities.push(opportunity);
+    if (streakFrom && opportunity.date < streakFrom) return;
     const streak = streaks[opportunity.unit];
     streak.current = opportunity.completed === opportunity.eligible ? streak.current + 1 : 0;
     streak.longest = Math.max(streak.longest, streak.current);

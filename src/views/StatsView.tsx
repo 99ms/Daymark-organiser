@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
 import { ProductivityHeatmap } from '../components/ProductivityHeatmap';
 import { BarChart3, Eye } from 'lucide-react';
+import { StatisticsTime } from './StatisticsTime';
+import { bestRecordedTaskStreak } from '../utils/statisticsAnalytics';
+import { goalZone } from '../utils/goalTracking';
 
 export const StatsView: React.FC = () => {
-  const { tasks, priorities, categories, settings, updateSettings } = useOrganiser();
+  const { tasks, priorities, categories, settings, updateSettings, workspaceGeneration } = useOrganiser();
   const [heatmapVisible, setHeatmapVisible] = useState<boolean>(settings.showHeatmapInStats !== false);
 
   const handleToggleHeatmap = () => {
@@ -16,6 +19,7 @@ export const StatsView: React.FC = () => {
   const totalTasks = tasks.length;
   const completedTasks = tasks.filter((t) => t.completed);
   const completionRate = totalTasks > 0 ? Math.round((completedTasks.length / totalTasks) * 100) : 0;
+  const bestStreak = useMemo(() => bestRecordedTaskStreak(tasks, goalZone()), [tasks]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
@@ -53,13 +57,16 @@ export const StatsView: React.FC = () => {
         )}
       </div>
 
+      <StatisticsTime key={workspaceGeneration} />
+
+      <h3>All-time task activity</h3>
       <ProductivityHeatmap
         visible={heatmapVisible}
         showToggle={true}
         onToggleVisibility={handleToggleHeatmap}
       />
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: '1rem' }}>
         <div style={{ backgroundColor: 'var(--bg-card)', padding: '1.2rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>TOTAL TASKS CREATED</div>
           <div style={{ fontSize: '1.8rem', fontWeight: 700, marginTop: '0.2rem' }}>{totalTasks}</div>
@@ -76,12 +83,14 @@ export const StatsView: React.FC = () => {
         </div>
 
         <div style={{ backgroundColor: 'var(--bg-card)', padding: '1.2rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
-          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>BEST STREAK</div>
-          <div style={{ fontSize: '1.8rem', fontWeight: 700, color: '#f59e0b', marginTop: '0.2rem' }}>12 Days 🔥</div>
+          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', fontWeight: 600 }}>BEST RECORDED STREAK</div>
+          <div style={{ fontSize: '1.8rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: '0.2rem' }}>
+            {bestStreak ? bestStreak + (bestStreak === 1 ? ' day' : ' days') : '—'}
+          </div>
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '1.5rem' }}>
         <div style={{ backgroundColor: 'var(--bg-card)', padding: '1.5rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)' }}>
           <h3 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '1rem' }}>Completion by Priority</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
