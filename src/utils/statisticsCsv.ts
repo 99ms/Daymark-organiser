@@ -1,3 +1,5 @@
+import { downloadText } from './downloadText.ts';
+
 export type CsvValue = string | number | boolean | null | undefined;
 
 /** Escape a value for RFC 4180-style CSV and neutralize spreadsheet formulas in labels. */
@@ -29,10 +31,5 @@ export function statisticsFilename(report: string, from: string, through: string
 }
 
 export function downloadStatisticsCsv(report: string, from: string, through: string, csv: string) {
-  const link = document.createElement('a');
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  link.href = url;
-  link.download = statisticsFilename(report, from, through);
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadText(statisticsFilename(report, from, through), csv, 'text/csv;charset=utf-8');
 }

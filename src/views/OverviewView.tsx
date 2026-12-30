@@ -2,6 +2,7 @@ import { projectTaskCounts } from '../utils/projectProgress';
 import { milestoneProgress, upcomingMilestones } from '../utils/milestones';
 import { GOAL_METHODS } from '../utils/goalTracking';
 import { mergeOverviewLayout, WIDGET_TITLES } from '../utils/overviewWidgets';
+import type { ReviewKey } from '../types/reviews';
 import { filterOverviewPriorities, overviewPriorityLevels, priorityLevel } from '../utils/taskUtils';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
@@ -51,14 +52,16 @@ import {
 
 const TodaysSchedule = lazy(() => import('../components/TodaysSchedule').then(({ TodaysSchedule }) => ({ default: TodaysSchedule })));
 const HabitRoutineWidget = lazy(() => import('../components/HabitRoutineWidgets'));
+const OverviewReviews = lazy(() => import('../components/OverviewReviews'));
 
 interface OverviewViewProps {
   onEditTask: (task: Task) => void;
+  onOpenReview: (key: ReviewKey) => void;
 }
 
 const goalNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 
-export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
+export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask, onOpenReview }) => {
   const {
     tasks,
     priorities,
@@ -204,6 +207,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask }) => {
   // Render Widget registry function
   const renderWidgetContent = (widgetId: string) => {
     switch (widgetId) {
+      case 'reviews':
+        return <Suspense fallback={<p role="status">Loading Reviews…</p>}><OverviewReviews open={onOpenReview} /></Suspense>;
       case 'todays-habits':
       case 'habit-consistency':
       case 'todays-routines':

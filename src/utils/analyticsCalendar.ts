@@ -36,7 +36,7 @@ function nominalWindow(date: string, interval: AnalyticsInterval, weekStart: Ana
   return { from, until: shiftHabitDate(from, interval === 'weekly' ? 7 : 1) };
 }
 
-export function analyticsCalendar(selection: AnalyticsSelection, calendar: AnalyticsCalendar, interval: AnalyticsInterval) {
+export function analyticsCalendar(selection: AnalyticsSelection, calendar: AnalyticsCalendar, interval: AnalyticsInterval, pinned?: AnalyticsPeriod) {
   const weekStart = calendar.weekStart;
   if (weekStart !== 0 && weekStart !== 1) throw new RangeError('Unsupported analytics week start.');
   const dates = selection.kind === 'custom' ? [selection.from, selection.through] : [selection.date];
@@ -54,6 +54,11 @@ export function analyticsCalendar(selection: AnalyticsSelection, calendar: Analy
   if (!isHabitDate(previous.from)) throw new RangeError('Previous analytics range is outside the calendar.');
 
   const boundaries = new Map<string, number>();
+  if (pinned) {
+    if (pinned.from !== current.from || pinned.until !== current.until) throw new RangeError('Saved analytics dates do not match the selection.');
+    boundaries.set(pinned.from, pinned.start);
+    boundaries.set(pinned.until, pinned.end);
+  }
   function boundary(date: string) {
     let value = boundaries.get(date);
     if (value === undefined) {

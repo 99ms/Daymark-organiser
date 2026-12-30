@@ -1,12 +1,12 @@
 # Daymark Organiser
 
-The prepared build version is `0.5.0-beta.1`. Package metadata supplies the version in the sidebar BETA tooltip.
+The prepared build version is `0.5.0-beta.2`. Package metadata supplies the version in the sidebar BETA tooltip.
 
 ## Architecture
 
 - React 19, TypeScript 6, Vite 8, date-fns, lucide-react and vanilla CSS. GitHub Pages serves the Vite build under /Daymark-organiser/.
 - src/main.tsx mounts the app. src/App.tsx selects views using OrganiserProvider state. Views live in src/views and shared controls in src/components. Consumers import the context hook from src/context/useOrganiser.ts. src/index.css defines the global styling and responsive rules.
-- src/context/OrganiserContext.tsx owns workspace actions. src/services/db.ts opens DailyOrganiserDB v8 through idb. Task and settings records are keyed by id. Keep upgrades compatible with existing data. Persisted models live in src/types/index.ts, src/types/habits.ts, src/types/routines.ts, and src/types/measuredTime.ts.
+- src/context/OrganiserContext.tsx owns workspace actions. src/services/db.ts opens DailyOrganiserDB v9 through idb. Task and settings records are keyed by id. Keep upgrades compatible with existing data. Persisted models live in src/types/index.ts, src/types/habits.ts, src/types/routines.ts, src/types/measuredTime.ts, and src/types/reviews.ts.
 - src/utils/timerCoordinator.ts owns shared timer transitions, timer fields, and atomic task lifecycle writes. src/utils/timerUtils.ts handles ownership, timestamps, and segment identity. src/services/measuredTimers.ts settles habit and routine sessions in the caller's transaction. Use task patches against current persisted records for ordinary writes.
 
 ## Timer invariants
@@ -526,3 +526,54 @@ git --no-pager diff --cached
 3. Create annotated tag `v0.5.0-beta.1`. Verify it points to the release commit and publish the authorized branch and tag atomically.
 4. Confirm GitHub Actions and the Pages deployment succeeded for the tagged SHA. Open /Daymark-organiser/ in a disposable profile. Check the compact BETA badge and tooltip, and confirm Statistics loads on demand. Open each report, apply a filter and comparison, open the downloaded CSV, and import an exact backup. Verify the database remains at v8 and no browser errors appear.
 5. Publish the GitHub prerelease from the verified tag using the prepared title and changelog entry. Keep the prerelease flag enabled and leave the latest release pointer unchanged.
+
+## Phase 12.2.2 review foundation and Daily Reviews
+
+- IndexedDB v9 adds an empty reviews store. The compound key is cadence, nominal start and exclusive end date. Records pin their reporting timezone, configured week start and resolved boundary instants. Changing timezone preserves period identity. Changing week start can create a different weekly window. The v8 upgrade leaves existing workspace data intact.
+- Daily Review is a lazy-loaded destination beside Statistics. Starting a draft or explicitly refreshing captures the existing analytics summary in one generation-checked readonly transaction. A versioned record stores seconds, counts, rates, denominators and coverage. Running work is excluded, and gaps in retained history remain visible. Carryover counts still-open tasks with retained due dates before the review date.
+- Finalization requires a closed period and a post-close capture. Finalized values survive source edits and reload. Reopening keeps the snapshot and reflections, and refreshing metrics preserves reflection text and optional self-assessments. Revision and generation checks protect all mutations. A confirmed delete allows short-lived, single-use undo with a transaction token. Recreating the period or replacing the workspace invalidates its undo.
+- JSON backup, import, reset and safety snapshots use the existing atomic workspace path. Older backups carry an empty reviews collection. Validation rejects duplicate period keys, malformed snapshots and invalid lifecycle fields. Delete undo metadata stays local to the current workspace and is excluded from backup.
+- The six review regressions bring the Node 24 suite to 209 passing tests. Coverage includes the compound store key, DST, period identity, concurrent and stale writes, frozen summaries, deletion and undo, import rollback, reset and recovery.
+- Disposable Edge production-preview checks covered a blocked upgrade from the v8 build, lazy loading, daily draft and reflection edits, finalization, reopening, explicit refresh, deletion and undo, reload and two-tab creation and stale editing. Keyboard navigation and focus restoration passed. Layout checks passed at 320, 360, 390, 768, 1024 and 1440 px, with Light, Dark and AMOLED smoke checks. Saved review navigation and reflection edits opened no analytics history scans. A running timer sample opened no review transactions or analytics history scans.
+- The native Settings backup download and exact-file reimport preserved the saved review. Reset cleared the live review collection, and the manual safety snapshot restored it.
+- Phase 12.2.3 owns the weekly and monthly interfaces. Their period records are already supported by persistence. Application metadata remains v0.5.0-beta.1.
+
+## Phase 12.2.3 review workflows and release preparation
+
+- Daily, weekly and monthly reviews share the period editor and lifecycle. Review history opens the exact compound key, including weekly windows saved under a previous week start. New draft creation rejects a stale week-start selection inside its capture transaction. Search uses saved reflection text and date filters match any overlap with the saved period.
+- Version 2 snapshots add the previous calendar period, daily or weekly workload, configured availability, estimate evidence, activity and project time, goal observations and milestones, and a bounded list of unfinished priorities. Monthly captures read the analytics sources directly. All captures omit active timer state. Finalization, reopening, and explicit refresh retain the existing revision and workspace generation checks. Version 1 snapshots and earlier backup files remain readable. IndexedDB stays at v9.
+- Creating or scheduling a task from a priority opens the existing task editor with a proposed title and, for scheduling, the start of the next period or today if that date has passed. The user saves the task explicitly. Review export uses only saved values and treats reflection text as literal Markdown content. The opt-in Overview Reviews widget loads saved records on demand and links to current periods and exact saved reviews.
+- The 209 baseline tests and four new regressions pass on Node 24. Coverage includes direct weekly and monthly aggregation, DST allocation, competing week starts, legacy review compatibility, saved Markdown and escaping, task isolation, and widget preferences. Lint, the production build and tracked and untracked whitespace checks pass.
+- Disposable headless Edge served the locally rebuilt v0.5.0-beta.1 release commit and the candidate on one isolated origin. A held v8 connection exercised the blocked-upgrade notice. The v9 upgrade preserved task IDs and added an empty review store. Exact v8 and v9 Settings downloads reimported. Native reset cleared live reviews, snapshot restoration brought them back, and a replacement discarded an outgoing cross-tab editor. Settings uses the shared text download helper to defer object URL cleanup.
+- Native review checks covered every cadence, a reporting-zone override and a fixture week-start change, saved-period navigation, finalized snapshots after source edits, explicit refresh, competing creation, stale reflections, actual tab activation after a suppressed invalidation, history filters, deletion and undo, Markdown, and both task creation paths. The optional widget was enabled, resized, moved and opened through a shortcut. Keyboard navigation and focus restoration passed, as did 320, 360, 390, 768, 1024 and 1440 px layouts and Light, Dark, AMOLED and one custom theme. Native regressions checked a Statistics CSV, a saved planner block, a running task timer, standalone Focus, and the habit, routine, project and goal views.
+- In one task-heavy sample with 1,000 tasks and 20,000 sessions, monthly capture and rendering took 185 ms and opened one analytics read transaction. History and saved-period navigation opened no analytics read transactions. Sampled live timer display ticks opened zero IndexedDB transactions. Reviews and its Overview widget remain lazy, with capture calculation loaded on demand.
+- Compared with a local build of v0.5.0-beta.1, minified JavaScript changed from 391.35 to 400.06 kB for the main entry, from 452.94 to 461.67 kB for the entry plus preloads, and from 764.62 to 806.97 kB in total. The lazy Reviews view is 15.17 kB, the Overview card is 2.87 kB, and the separate capture module is 3.92 kB. Shared chunks are additional when first needed.
+- Comprehensive screen-reader and contrast verification, additional browsers and operating systems, physical sleep and long-session profiling remain open. DST and exact boundary assertions include controlled-clock tests. Browser timings are local observations.
+- Phase 12.3 is the next development milestone. The prepared candidate is v0.5.0-beta.2. Publication requires explicit approval.
+
+### Proposed v0.5.0-beta.2 publication
+
+The release base is `795b1dde8e3e8f46d63b85aa845922351fbcde1d` on `master`. Use **Daymark Organiser v0.5.0-beta.2** as the prerelease title and the complete v0.5.0-beta.2 entry in CHANGELOG.md as its notes. The prepared date is December 30, 2026. If publication moves, adjust the date and the README changelog anchors before tagging.
+
+After approval, verify the base and review the inventory, then stage the release files explicitly.
+
+```powershell
+git status --short --branch
+git rev-parse HEAD
+git add -- .github/ISSUE_TEMPLATE/bug_report.md AGENTS.md CHANGELOG.md README.md package.json package-lock.json `
+    src/App.tsx src/components/OverviewReviews.tsx src/components/Sidebar.tsx src/components/TaskEditorModal.tsx `
+    src/services/db.ts src/services/reviews.ts src/services/workspaceBackup.ts src/types/index.ts src/types/reviews.ts `
+    src/utils/activityAnalytics.ts src/utils/analytics.ts src/utils/analyticsCalendar.ts src/utils/downloadText.ts `
+    src/utils/overviewWidgets.ts src/utils/reviewExport.ts src/utils/reviewPresentation.ts src/utils/reviewRecords.ts `
+    src/utils/reviewSnapshot.ts src/utils/statisticsCsv.ts src/utils/useSavedReviews.ts src/utils/workspaceBackup.test.ts `
+    src/views/OverviewView.tsx src/views/ReviewHistory.tsx src/views/ReviewsView.tsx src/views/SettingsView.tsx src/views/reviews.css
+git diff --cached --check
+git diff --cached --stat
+git --no-pager diff --cached
+```
+
+1. Rerun the Node 24 tests, lint and production build. Commit with `release: publish v0.5.0-beta.2 with daily, weekly, and monthly reviews, priority planning, and Markdown exports`.
+2. Create the annotated `v0.5.0-beta.2` tag. Verify its peeled SHA matches the release commit, then publish the authorized branch and tag atomically.
+3. Confirm the Node 24 CI and GitHub Pages deployment succeeded for the tagged SHA. In a disposable profile at /Daymark-organiser/, check that the compact BETA badge exposes v0.5.0-beta.2 and that Reviews, the optional widget and Statistics load on demand with no browser errors.
+4. Verify a v8 workspace opens in v9 with its data intact. Create and finalize a closed review of each cadence, find it in History, and open its Markdown export. Create a task from a selected priority, enable and resize the Reviews widget, and reimport the exact JSON backup in the disposable workspace.
+5. Publish the GitHub prerelease from the verified tag with the dated changelog notes. Keep the prerelease flag enabled and leave the latest release pointer unchanged.

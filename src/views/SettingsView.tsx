@@ -3,6 +3,7 @@ import { useOrganiser } from '../context/useOrganiser';
 import type { SafetySnapshot } from '../services/db';
 import type { CustomTheme, ThemeTokens } from '../types';
 import { applyThemeTokens, clearCustomThemeTokens, calculateContrastRatio } from '../utils/themeUtils';
+import { downloadText } from '../utils/downloadText';
 import {
   Settings,
   Palette,
@@ -194,13 +195,8 @@ export const SettingsView: React.FC = () => {
     setBackupError('');
     try {
       const json = await exportDataJSON();
-      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-      const link = document.createElement('a');
       const now = new Date().toISOString();
-      link.href = url;
-      link.download = `organiser_backup_${now.split('T')[0]}.json`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
+      downloadText(`organiser_backup_${now.split('T')[0]}.json`, json, 'application/json;charset=utf-8');
       setLastExportTime(now);
     } catch {
       setBackupError('Could not read the workspace for export.');

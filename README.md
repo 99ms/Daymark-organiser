@@ -1,6 +1,6 @@
 # Daymark Organiser
 
-[![Version v0.5.0-beta.1](https://img.shields.io/badge/version-v0.5.0--beta.1-blue)](CHANGELOG.md#050-beta1---2026-12-10)
+[![Version v0.5.0-beta.2](https://img.shields.io/badge/version-v0.5.0--beta.2-blue)](CHANGELOG.md#050-beta2---2026-12-30)
 
 Daymark is a local-first personal productivity manager. Plan your days, build habits, run routines, track time, and review progress across projects and goals. Daymark requires no account and keeps your workspace in your browser.
 
@@ -47,6 +47,14 @@ Use Summary, Time, Planning, Tasks, Habits & Routines, and Projects & Goals to e
 Recorded time separates finalized sessions from a running segment, which remains provisional. Planning compares retained blocks with attributable work. Task estimation compares current estimates with retained lifetime recorded time for matched tasks. Habit consistency weights closed eligible opportunities. Routine completion uses terminal executions. Frozen goal results preserve their saved dates, targets and units.
 
 Statistics uses current classifications, plans, and estimates. Earlier classifications and estimates, rescheduling events, removed records and finalized Focus provenance are unavailable. Undated legacy time is shown separately from dated time. Blank CSV values represent missing or unavailable data.
+
+## Daily, weekly, and monthly reviews
+
+Open **Reviews**, choose a cadence, and select a period. A draft captures retained activity and gives you space for reflections, self-assessments, and next-period priorities. Review workload, estimates, habits, routines, and project, goal, and milestone progress alongside the preceding period. Monthly reviews read the underlying activity directly.
+
+After the period closes, refresh the metrics before finalizing. A finalized review keeps its captured figures and reporting calendar. Reopen it to edit reflections, and refresh only when you want a new capture. Use **History** to filter saved reviews by cadence, status, or date and search reflections.
+
+Write one priority per line. **Create task** and **Schedule task** open the task editor for a selected priority. Saving the task is a separate action. Enable the optional **Reviews** widget for period shortcuts, drafts, and recent finalized reviews. **Export saved review** downloads Markdown from the saved record. Workspace JSON backups carry every review and its saved snapshot.
 
 ---
 
@@ -147,7 +155,7 @@ Daymark stores your workspace locally in your browser using IndexedDB v8. Tasks,
 
 ## 🏷️ Beta Status
 
-This build is **v0.5.0-beta.1**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The changelog covers the Statistics release, validation, and known limitations. [Changelog](CHANGELOG.md#050-beta1---2026-12-10)
+This build is **v0.5.0-beta.2**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The changelog covers Reviews, validation, and known limitations. [Changelog](CHANGELOG.md#050-beta2---2026-12-30)
 
 Cross-midnight plans require separate daily blocks. Habit timezone migration, standalone activity timers, background notifications, and PWA installation remain deferred. Comprehensive screen-reader and custom-theme contrast testing, broader browser and operating-system coverage, physical sleep, and long-session profiling remain open. Some daylight-saving-time boundaries and transaction failures were tested under simulated conditions. Completion timestamps synthesized by older versions have limited provenance.
 

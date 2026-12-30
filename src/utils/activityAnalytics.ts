@@ -3,6 +3,7 @@ import type { HabitDefinition, HabitEntry, HabitPause, HabitVersion } from '../t
 import type { MeasuredSession } from '../types/measuredTime.ts';
 import type { RoutineDefinition, RoutineRun } from '../types/routines.ts';
 import type { AnalyticsPeriod } from './analyticsCalendar.ts';
+import { isRetainedCarryover } from './analytics.ts';
 import { analyticsInstant } from './analyticsTime.ts';
 import { goalDate } from './goalTracking.ts';
 import { habitConsistency, habitRate, type HabitCounts } from './habitConsistency.ts';
@@ -101,7 +102,7 @@ export function calculateActivityAnalytics(sources: ActivitySources, query: Acti
       assign(dueDate, (row) => { row.scheduled++; if (overdue && row !== summaries[1]) row.overdue++; });
     }
     if (overdue) summaries[1].overdue++;
-    if (!task.completed && task.dueDate && task.dueDate < query.current.from) summaries[1].carryover++;
+    if (isRetainedCarryover(task, query.current.from)) summaries[1].carryover++;
   }
   const habitThrough = shiftHabitDate(query.current.until, -1);
   const addHabit = (row: ActivityPeriod, counts: HabitCounts) => {

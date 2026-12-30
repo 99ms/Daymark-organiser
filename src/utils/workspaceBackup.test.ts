@@ -6,8 +6,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   INITIAL_GENERATION, createSafetySnapshot, exportWorkspaceJSON, getSafetySnapshots,
+  addReviewsStore,
   initializeDatabaseWithSeedData, readWorkspaceSnapshot, replaceWorkspace, writeWorkspaceRecord, writeCategory, patchWorkspaceSettings, writeTimeBlock, writeProject, writeGoal, writeMilestones, rolloverManualGoals, reconcileGoals, patchNoteText,
 } from '../services/db.ts';
+import { captureReview, listReviews, readReview, undoReviewDelete, writeReview } from '../services/reviews.ts';
+import { EMPTY_REFLECTIONS, resolveReviewPeriod, reviewKey, validateReviews } from './reviewRecords.ts';
+import type { Review } from '../types/reviews.ts';
+import { reviewMarkdown } from './reviewExport.ts';
 import { TimerCoordinator, setDefaultDbGetter } from './timerCoordinator.ts';
 import { readHabitDashboard, readHabitDefinitions, readHabitHistory, writeHabit, type HabitOperation } from '../services/habits.ts';
 import { habitDayState, nextPinnedDay, resolveHabitVersion } from './habitSchedule.ts';
@@ -45,12 +50,14 @@ Object.defineProperty(globalThis, 'IDBKeyRange', { value: TestKeyRange, configur
 /** Transaction harness with isolated staging and a queue shared by simulated connections. */
 function database() {
   type Row = { id: string; habitId?: string; effectiveDate?: string; startDate?: string; localDate?: string; categoryId?: string;
-    activeKey?: string; scheduledKey?: string; routineId?: string; blockId?: string; association?: { kind: string; id: string } };
+    activeKey?: string; scheduledKey?: string; routineId?: string; blockId?: string; association?: { kind: string; id: string };
+    cadence?: string; period?: { from: string; until: string } };
   const stores = new Map<string, Map<string, Row>>();
   function entryKey(name: string, row: Row): string | string[] {
     if (name === 'habitVersions') return [row.habitId!, row.effectiveDate!];
     if (name === 'habitPauses') return [row.habitId!, row.startDate!];
     if (name === 'habitEntries') return [row.habitId!, row.localDate!];
+    if (name === 'reviews') return [row.cadence!, row.period!.from, row.period!.until];
     return row.id;
   }
   const storageKey = (key: string | string[]) => typeof key === 'string' ? key : JSON.stringify(key);
@@ -158,6 +165,221 @@ function database() {
 const custom = { id: 'custom', title: 'My task', duration: 42 };
 const backup = (task = custom) => JSON.stringify({ tasks: [task] });
 
+const reviewDate = '2026-03-08';
+const dailyReview = { kind: 'create', cadence: 'daily', date: reviewDate, zone: 'America/New_York' } as const;
+
+test('the v9 review store uses the compound nominal period key', () => {
+  const createObjectStore = test.mock.fn();
+  addReviewsStore({ createObjectStore } as unknown as Parameters<typeof addReviewsStore>[0]);
+  assert.deepEqual(createObjectStore.mock.calls.map(({ arguments: args }) => args), [
+    ['reviews', { keyPath: ['cadence', 'period.from', 'period.until'] }],
+  ]);
+});
+
+test('review periods pin DST boundaries and distinguish week starts across month boundaries', () => {
+  const zone = 'America/New_York';
+  const spring = resolveReviewPeriod('daily', reviewDate, { zone, weekStart: 0 });
+  const fall = resolveReviewPeriod('daily', '2026-11-01', { zone, weekStart: 0 });
+  assert.equal(spring.end - spring.start, 23 * 3_600_000);
+  assert.equal(fall.end - fall.start, 25 * 3_600_000);
+  assert.deepEqual(reviewKey('daily', spring), reviewKey('daily', resolveReviewPeriod('daily', reviewDate, { zone: 'Asia/Kolkata', weekStart: 1 })));
+  assert.deepEqual(reviewKey('weekly', resolveReviewPeriod('weekly', reviewDate, { zone, weekStart: 0 })), ['weekly', '2026-03-08', '2026-03-15']);
+  assert.deepEqual(reviewKey('weekly', resolveReviewPeriod('weekly', reviewDate, { zone, weekStart: 1 })), ['weekly', '2026-03-02', '2026-03-09']);
+  assert.deepEqual(reviewKey('monthly', resolveReviewPeriod('monthly', '2024-02-29', { zone, weekStart: 1 })), ['monthly', '2024-02-01', '2024-03-01']);
+});
+
+test('racing review creation returns a single pinned record and stale writes reject', async () => {
+  const { db } = database();
+  const [first, second] = await Promise.all([
+    captureReview(INITIAL_GENERATION, dailyReview, db),
+    captureReview(INITIAL_GENERATION, { ...dailyReview, zone: 'Asia/Kolkata' }, db),
+  ]);
+  assert.deepEqual(first, second);
+  const key = reviewKey(first.cadence, first.period);
+  const date = dailyReview.date;
+  const weekly = await captureReview(INITIAL_GENERATION, { ...dailyReview, cadence: 'weekly', date }, db);
+  const monthly = await captureReview(INITIAL_GENERATION, { ...dailyReview, cadence: 'monthly', date }, db);
+  assert.equal(weekly.period.weekStart, 1);
+  assert.equal(monthly.period.from, '2026-03-01');
+  assert.equal((await db.getAll('reviews')).length, 3);
+  await writeReview(INITIAL_GENERATION, key, first.revision, { kind: 'save', reflections: { ...EMPTY_REFLECTIONS, wins: 'Saved', energy: 3 } }, db);
+  await assert.rejects(writeReview(INITIAL_GENERATION, key, second.revision, { kind: 'delete' }, db), /changed in another tab/);
+  await assert.rejects(captureReview(INITIAL_GENERATION, { kind: 'refresh', key, revision: second.revision }, db), /changed in another tab/);
+  assert.equal((await readReview(INITIAL_GENERATION, key, db))?.reflections.wins, 'Saved');
+});
+
+test('review finalization requires post-close capture and reopening keeps the saved metrics', async (t) => {
+  const { db } = database();
+  let clock = Date.parse('2026-03-08T15:00:00Z');
+  t.mock.method(Date, 'now', () => clock);
+  const tx = db.transaction(['tasks', 'settings'], 'readwrite');
+  await tx.objectStore('tasks').put({ ...SAMPLE_TASKS[0], id: 'review-task', completed: true,
+    completedAt: '2026-03-08T13:00:00Z', actualTime: 0.504, totalTrackedSeconds: undefined, timerSessions: [] });
+  await tx.objectStore('settings').put({ id: 'active_task_timer', state: { taskId: 'review-task', isRunning: true,
+    startTime: new Date(clock - 60_000).toISOString(), sessionId: 'review-provisional' } });
+  await tx.done;
+  const draft = await captureReview(INITIAL_GENERATION, dailyReview, db);
+  const key = reviewKey(draft.cadence, draft.period);
+  const reflections = { ...EMPTY_REFLECTIONS, priorities: 'Continue tomorrow' };
+  assert.equal(draft.snapshot.completedTasks, 1);
+  assert.equal(draft.snapshot.recordedSeconds, 0);
+  assert.equal(draft.snapshot.habits.consistency, null);
+  assert.equal(draft.snapshot.routines.completionRate, null);
+  assert.deepEqual(validateReviews([draft]), [draft]);
+  await assert.rejects(writeReview(INITIAL_GENERATION, key, draft.revision, { kind: 'finalize', reflections }, db), /still open/);
+  clock = draft.period.end;
+  await assert.rejects(writeReview(INITIAL_GENERATION, key, draft.revision, { kind: 'finalize', reflections }, db), /Refresh metrics/);
+  const refreshed = await captureReview(INITIAL_GENERATION, { kind: 'refresh', key, revision: draft.revision }, db);
+  const final = (await writeReview(INITIAL_GENERATION, key, refreshed.revision, { kind: 'finalize', reflections }, db)).review!;
+  const edit = db.transaction(['tasks'], 'readwrite');
+  await edit.objectStore('tasks').delete('review-task');
+  await edit.done;
+  assert.deepEqual(await captureReview(INITIAL_GENERATION, { ...dailyReview, zone: 'Asia/Kolkata' }, db), final);
+  await assert.rejects(captureReview(INITIAL_GENERATION, { kind: 'refresh', key, revision: final.revision }, db), /Reopen/);
+  const reopened = (await writeReview(INITIAL_GENERATION, key, final.revision, { kind: 'reopen' }, db)).review!;
+  assert.equal(reopened.state, 'reopened');
+  assert.deepEqual(reopened.snapshot, final.snapshot);
+  assert.deepEqual(reopened.reflections, final.reflections);
+  const changed = await captureReview(INITIAL_GENERATION, { kind: 'refresh', key, revision: reopened.revision }, db);
+  assert.equal(changed.snapshot.completedTasks, 0);
+  assert.deepEqual(changed.period, final.period);
+  assert.deepEqual(changed.reflections, reflections);
+});
+
+test('weekly and monthly captures directly aggregate zoned work, previous periods, estimates and saved progress', async (t) => {
+  const { db } = database();
+  t.mock.method(Date, 'now', () => Date.parse('2026-04-02T12:00:00Z'));
+  const tx = db.transaction(['tasks', 'projects', 'goals', 'timeBlocks'], 'readwrite');
+  const milestone = { id: 'mile', title: 'Release', order: 0, completed: true, createdAt: '2026-03-01T12:00:00Z',
+    updatedAt: '2026-03-09T12:00:00Z', completedAt: '2026-03-09T12:00:00Z' };
+  await tx.objectStore('projects').put({ id: 'build', name: 'Build', color: '#ffffff', createdAt: milestone.createdAt, milestones: [milestone] });
+  await tx.objectStore('goals').put({ id: 'goal', title: 'Review progress', type: 'long-term', unit: 'items',
+    targetCount: 5, currentCount: 2, periodStart: '2026-03-01' });
+  await tx.objectStore('tasks').put({ ...SAMPLE_TASKS[0], id: 'march-task', projectId: 'build', completed: true,
+    dueDate: '2026-03-09', completedAt: '2026-03-09T12:00:00Z', duration: 15,
+    timerSessions: [{ id: 'dst-work', startTime: '2026-03-08T04:50:00Z', endTime: '2026-03-08T05:20:00Z', durationSeconds: 1800 }] });
+  await tx.objectStore('tasks').put({ ...SAMPLE_TASKS[0], id: 'unfinished', title: 'Follow up', projectId: 'build',
+    dueDate: '2026-03-06', completed: false, isTopPriority: true });
+  await tx.objectStore('timeBlocks').put({ id: 'work', localDate: '2026-03-09', startMinute: 600, endMinute: 660,
+    type: 'task', taskId: 'march-task', createdAt: milestone.createdAt, updatedAt: milestone.createdAt, revision: 'a' });
+  await tx.done;
+  await patchWorkspaceSettings(INITIAL_GENERATION, { startOfWeek: 0 }, db);
+  const weekly = await captureReview(INITIAL_GENERATION, { ...dailyReview, cadence: 'weekly' }, db);
+  const monthly = await captureReview(INITIAL_GENERATION, { ...dailyReview, cadence: 'monthly' }, db);
+  assert.equal(weekly.period.end - weekly.period.start, 167 * 3_600_000);
+  assert.equal(monthly.snapshot.recordedSeconds, 1800);
+  assert.equal(weekly.snapshot.recordedSeconds, 1200);
+  assert.equal(weekly.snapshot.plannedSeconds, 3600);
+  assert.equal(weekly.snapshot.completedTasks, 1);
+  assert.equal(weekly.snapshot.carryoverTasks, 1);
+  assert.equal(weekly.snapshot.version, 2);
+  assert.equal(monthly.snapshot.version, 2);
+  assert.equal(weekly.snapshot.details.previous.metrics.recordedSeconds, 600);
+  assert.equal(weekly.snapshot.details.workload.length, 7);
+  assert.equal(monthly.snapshot.details.workload.reduce((total, row) => total + row.recordedSeconds, 0), 1800);
+  assert.equal(monthly.snapshot.details.estimates.meanErrorSeconds, 900);
+  assert.deepEqual(monthly.snapshot.details.projects, [{ name: 'Build', seconds: 1800, completedTasks: 1, completedMilestones: 1,
+    taskTotal: 2, openTasks: 1 }]);
+  assert.deepEqual(weekly.snapshot.details.capacity, { occupiedSeconds: 3600, overlapSeconds: 0, configuredDays: 0, availableSeconds: null });
+  assert.equal(monthly.snapshot.details.goals[0].value, 2);
+  assert.equal(monthly.snapshot.details.milestonesCompleted, 1);
+  assert.equal(monthly.snapshot.details.unfinished[0].title, 'Follow up');
+  assert.deepEqual(validateReviews([weekly, monthly]), [weekly, monthly]);
+  assert.throws(() => validateReviews([{ ...monthly, snapshot: { ...monthly.snapshot,
+    details: { ...monthly.snapshot.details, workload: [] } } }]), /Invalid review/);
+});
+
+test('saved review history preserves both week starts, legacy snapshots, and workspace generation', async () => {
+  const { db } = database();
+  const request = { ...dailyReview, cadence: 'weekly' } as const;
+  const monday = await captureReview(INITIAL_GENERATION, request, db);
+  const mondayKey = reviewKey(monday.cadence, monday.period);
+  await patchWorkspaceSettings(INITIAL_GENERATION, { startOfWeek: 0 }, db);
+  await assert.rejects(captureReview(INITIAL_GENERATION, { ...request, expectedKey: mondayKey }, db), /week start changed/);
+  const sunday = await captureReview(INITIAL_GENERATION, { ...request, zone: 'Asia/Kolkata' }, db);
+  assert.equal(sunday.period.weekStart, 0);
+  assert.equal(monday.period.weekStart, 1);
+  assert.deepEqual(await readReview(INITIAL_GENERATION, mondayKey, db), monday);
+  assert.deepEqual(await listReviews(INITIAL_GENERATION, db), [monday, sunday]);
+  assert.equal(monday.snapshot.version, 2);
+  const { details: _details, ...metrics } = monday.snapshot;
+  const legacy: Review = { ...monday, snapshot: { ...metrics, version: 1 } };
+  const exported = JSON.parse(await exportWorkspaceJSON(db));
+  await replaceWorkspace({ kind: 'import', json: JSON.stringify({ ...exported, reviews: [legacy, sunday] }) }, INITIAL_GENERATION, db);
+  const { generation } = await readWorkspaceSnapshot(db);
+  await assert.rejects(listReviews(INITIAL_GENERATION, db), /workspace changed/i);
+  assert.deepEqual(await listReviews(generation, db), [legacy, sunday]);
+  assert.match(reviewMarkdown(legacy), /predates the detailed breakdowns/);
+});
+
+test('Markdown export uses saved metrics and treats reflection formatting as literal text', async () => {
+  const { db } = database();
+  const draft = await captureReview(INITIAL_GENERATION, { ...dailyReview, cadence: 'monthly' }, db);
+  const reflection = 'Résumé <script>danger</script>\n````\n[link](https://example.com)';
+  const saved = (await writeReview(INITIAL_GENERATION, reviewKey(draft.cadence, draft.period), draft.revision, {
+    kind: 'finalize', reflections: { ...EMPTY_REFLECTIONS, wins: reflection, priorities: 'A task', energy: 2 },
+  }, db)).review!;
+  const md = reviewMarkdown(saved);
+  assert.match(md, /Daymark Organiser Monthly Review/);
+  assert.match(md, /2026-03-01 – 2026-03-31/);
+  assert.match(md, /Previous month/);
+  assert.match(md, /Unavailable/);
+  assert.match(md, /finalized timer sessions/);
+  assert.ok(md.includes('`````text\n' + reflection + '\n`````'));
+  assert.match(md, /Energy: Low/);
+  assert.equal((await readWorkspaceSnapshot(db)).data.tasks.length, 0);
+});
+
+test('review delete undo is revision-bound, single use, and stops at period recreation', async () => {
+  const { db } = database();
+  const draft = await captureReview(INITIAL_GENERATION, dailyReview, db);
+  const key = reviewKey(draft.cadence, draft.period);
+  const deleted = await writeReview(INITIAL_GENERATION, key, draft.revision, { kind: 'delete' }, db);
+  assert.equal(await readReview(INITIAL_GENERATION, key, db), undefined);
+  assert.deepEqual(JSON.parse(await exportWorkspaceJSON(db)).reviews, []);
+  const restored = await undoReviewDelete(INITIAL_GENERATION, deleted.deletion!, db);
+  assert.notEqual(restored.revision, draft.revision);
+  assert.deepEqual(restored.snapshot, draft.snapshot);
+  await assert.rejects(undoReviewDelete(INITIAL_GENERATION, deleted.deletion!, db), /no longer be undone/);
+  const removedAgain = await writeReview(INITIAL_GENERATION, key, restored.revision, { kind: 'delete' }, db);
+  const replacement = await captureReview(INITIAL_GENERATION, dailyReview, db);
+  assert.notEqual(replacement.revision, restored.revision);
+  await assert.rejects(undoReviewDelete(INITIAL_GENERATION, removedAgain.deletion!, db), /no longer be undone/);
+});
+
+test('review recovery round-trips frozen data and rejects invalid backups atomically', async () => {
+  const { db, failNextWrite } = database();
+  const draft = await captureReview(INITIAL_GENERATION, dailyReview, db);
+  const key = reviewKey(draft.cadence, draft.period);
+  const final = (await writeReview(INITIAL_GENERATION, key, draft.revision, {
+    kind: 'finalize', reflections: { ...EMPTY_REFLECTIONS, challenges: 'One challenge', productivity: 2 },
+  }, db)).review!;
+  const manual = await createSafetySnapshot('manual', db);
+  const exported = await exportWorkspaceJSON(db);
+  const importReviews = (reviews: Review[]) => replaceWorkspace({
+    kind: 'import', json: JSON.stringify({ ...JSON.parse(exported), reviews }),
+  }, INITIAL_GENERATION, db);
+  await assert.rejects(importReviews([final, { ...final, period: { ...final.period, zone: 'Asia/Kolkata' } }]), /Duplicate review period/);
+  await assert.rejects(importReviews([{ ...final, snapshot: { ...final.snapshot, capturedAt: final.period.start } }]), /Invalid review/);
+  await assert.rejects(importReviews([{ ...final, snapshot: { ...final.snapshot, habits: { completed: 0, eligible: 0, consistency: 0 } } }]), /Invalid review/);
+  failNextWrite('reviews');
+  await assert.rejects(replaceWorkspace({ kind: 'import', json: exported }, INITIAL_GENERATION, db), /Injected write failure/);
+  assert.deepEqual(await readReview(INITIAL_GENERATION, key, db), final);
+  await replaceWorkspace({ kind: 'reset' }, INITIAL_GENERATION, db);
+  const reset = await readWorkspaceSnapshot(db);
+  assert.equal(await readReview(reset.generation, key, db), undefined);
+  await assert.rejects(writeReview(INITIAL_GENERATION, key, final.revision, { kind: 'reopen' }, db), /workspace changed/);
+  await replaceWorkspace({ kind: 'restore', id: manual.id }, reset.generation, db);
+  const restored = await readWorkspaceSnapshot(db);
+  assert.deepEqual(await readReview(restored.generation, key, db), final);
+  await replaceWorkspace({ kind: 'import', json: exported }, restored.generation, db);
+  const imported = await readWorkspaceSnapshot(db);
+  assert.deepEqual(await readReview(imported.generation, key, db), final);
+  await replaceWorkspace({ kind: 'import', json: backup() }, imported.generation, db);
+  const legacy = await readWorkspaceSnapshot(db);
+  assert.equal(await readReview(legacy.generation, key, db), undefined);
+});
+
 const habitDay = '2024-02-28';
 const habitNow = Date.parse(habitDay + 'T12:00:00Z');
 const durationHabit = {
@@ -199,7 +421,7 @@ test('Overview registry keeps all three new cards hidden and merges independent 
   await patchWorkspaceSettings(INITIAL_GENERATION, { overviewLayout: legacy, overviewPriorities: { 'overdue-tasks': [2] } }, db);
   const added = mergeOverviewLayout(legacy);
   assert.deepEqual(added.filter(({ id }) => legacy.some((entry) => entry.id === id)), legacy);
-  assert.deepEqual(added.slice(-3).map(({ id, visible }) => [id, visible]), [
+  assert.deepEqual(added.filter(({ id }) => ['todays-habits', 'habit-consistency', 'todays-routines'].includes(id)).map(({ id, visible }) => [id, visible]), [
     ['todays-habits', false], ['habit-consistency', false], ['todays-routines', false],
   ]);
   await Promise.all([
@@ -224,6 +446,20 @@ test('Overview registry keeps all three new cards hidden and merges independent 
   assert.equal(status.data.settings.overviewHabitWidgets?.['todays-habits']?.limit, 2);
   await assert.rejects(patchWorkspaceSettings(INITIAL_GENERATION, {}, db, { kind: 'reset' }), /workspace changed/i);
   await assert.rejects(patchWorkspaceSettings(status.generation, { overviewHabitWidgets: { 'todays-habits': { limit: 30 } } }, db), /invalid/i);
+});
+
+test('Overview Reviews starts hidden and round-trips its layout without replacing existing widgets', async () => {
+  const { db } = database();
+  assert.equal(mergeOverviewLayout().find(({ id }) => id === 'reviews')?.visible, false);
+  await patchWorkspaceSettings(INITIAL_GENERATION, {}, db, { kind: 'visibility', id: 'reviews', visible: true });
+  await patchWorkspaceSettings(INITIAL_GENERATION, {}, db, { kind: 'resize', id: 'reviews', colSpan: 3 });
+  await patchWorkspaceSettings(INITIAL_GENERATION, {}, db, { kind: 'move', id: 'reviews', target: 'today-progress' });
+  const json = await exportWorkspaceJSON(db);
+  await replaceWorkspace({ kind: 'import', json }, INITIAL_GENERATION, db);
+  const { data } = await readWorkspaceSnapshot(db);
+  const layout = mergeOverviewLayout(data.settings.overviewLayout);
+  assert.deepEqual(layout[0], { id: 'reviews', visible: true, colSpan: 3, order: 1 });
+  assert.equal(layout[1].id, 'today-progress');
 });
 
 test('widget habit reads are bounded and respect pinned dates, eligibility, separate quotas and weighted completion', async () => {

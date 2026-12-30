@@ -5,6 +5,32 @@ All notable changes to the Daymark Organiser project will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0-beta.2] - 2026-12-30
+
+### Added
+
+- **Daily, weekly, and monthly reviews.** Navigate periods, capture retained activity, and write reflections and next-period priorities. Review planned and recorded work, workload and availability, task completion and estimation, habits and routines, time allocation, and project, goal, and milestone progress. Each weekly and monthly capture compares with its previous calendar period. Monthly figures use underlying activity directly.
+- **Planning and review history.** Review unfinished priorities and open the existing task editor to create or schedule a task from a selected priority. Find saved reviews by cadence, dates, status, or reflection text and return to the exact saved period.
+- **Overview and export.** Enable the optional Reviews widget for current periods, outstanding drafts, recently finalized reviews, and applicable priorities. Download individual saved reviews as Markdown with capture times, figures, reflections, and coverage.
+
+### Data integrity and compatibility
+
+- IndexedDB v9 adds the reviews store and preserves v8 workspace data. A review retains its nominal period identity, timezone, week start, resolved boundaries, and capture timestamp. A changed week start can produce a separate weekly window.
+- Finalization requires a closed period and a capture at or after its boundary. Finalized metrics survive subsequent source edits. Reopening preserves the last capture, and a refresh is explicit. Unsaved edits and older browser tabs cannot overwrite a newer review revision or a replacement workspace.
+- Workspace JSON backups and safety snapshots preserve all review states and saved metrics. Earlier backups open with an empty review collection. Reviews exclude provisional timer work. History, saved-review navigation, and the widget read review records without recalculating analytics.
+
+### Verification and performance
+
+- All 213 automated tests passed on Node 24, including the 209-test baseline. Lint and the production build passed.
+- Disposable Edge checked an actual v8-to-v9 upgrade, two-tab editing and foreground recovery, native Markdown and backup downloads, exact-file reimport, reset and snapshot restore, keyboard navigation, six widths, and four theme smoke checks.
+- In one local sample with 1,000 tasks and 20,000 sessions, monthly capture and render took 185 ms. Saved history navigation performed no analytics reads, and sampled live timer ticks opened no IndexedDB transactions.
+- Minified JavaScript is 400.06 kB for the main entry, 461.67 kB for the entry plus preloads, and 806.97 kB total. The Reviews view, Overview card, and capture calculation load on demand.
+
+### Known limitations
+
+- Retained records cannot reconstruct earlier plans, estimates, assignments, exact past carryover, deleted activity, or finalized Focus attribution. Open goal observations use the goal windows and progress retained at capture. Unavailable rates are distinguished from zero.
+- Comprehensive screen-reader and custom-theme contrast testing, broader browser and operating-system coverage, physical device sleep, and long-session profiling remain open.
+
 ## [0.5.0-beta.1] - 2026-12-10
 
 ### Added

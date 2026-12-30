@@ -32,6 +32,7 @@ export interface AnalyticsSources {
 export interface AnalyticsQuery extends AnalyticsCalendar {
   selection: AnalyticsSelection;
   interval: AnalyticsInterval;
+  pinnedPeriod?: AnalyticsPeriod;
   /** Capture time of the snapshot. Also caps provisional work and completion observations. */
   now: number;
   /** Time-only consumers can omit habit entry reads and the opportunity calculation. */
@@ -76,7 +77,7 @@ function emptyBucket() {
 /** Calculates from one consistent, read-only snapshot. No clock, storage, or rendering side effects. */
 export function calculateAnalytics(sources: AnalyticsSources, query: AnalyticsQuery) {
   if (!Number.isFinite(query.now)) throw new RangeError('Analytics requires a valid capture time.');
-  const calendar = analyticsCalendar(query.selection, query, query.interval);
+  const calendar = analyticsCalendar(query.selection, query, query.interval, query.pinnedPeriod);
   const tasks = new Map(sources.tasks.map((task) => [task.id, task]));
   const habits = new Map(sources.habits.map((habit) => [habit.id, habit]));
   const versions = groupBy(sources.habitVersions, ({ habitId }) => habitId);
@@ -262,4 +263,8 @@ export function calculateAnalytics(sources: AnalyticsSources, query: AnalyticsQu
     coverage: { taskCompletionsWithoutDate, terminalRoutinesWithoutDate,
       undatedTaskSeconds: timeIndex.undatedTaskSeconds, undatedMeasuredSeconds: timeIndex.undatedMeasuredSeconds },
   };
+}
+
+export function isRetainedCarryover(task: Task, from: string) {
+  return !task.recurrenceSkipped && !task.completed && !!task.dueDate && task.dueDate < from;
 }

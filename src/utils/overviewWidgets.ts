@@ -29,6 +29,7 @@ const ALL_OVERVIEW_WIDGETS: OverviewWidgetConfig[] = [
   { id: 'todays-habits', visible: false, colSpan: 6, order: 23 },
   { id: 'habit-consistency', visible: false, colSpan: 3, order: 24 },
   { id: 'todays-routines', visible: false, colSpan: 6, order: 25 },
+  { id: 'reviews', visible: false, colSpan: 6, order: 26 },
 ];
 
 export const WIDGET_TITLES: Record<string, string> = {
@@ -57,6 +58,7 @@ export const WIDGET_TITLES: Record<string, string> = {
   'todays-habits': "Today's Habits",
   'habit-consistency': "Habit Consistency",
   'todays-routines': "Today's Routines",
+  reviews: 'Reviews',
 };
 
 export type OverviewLayoutChange =

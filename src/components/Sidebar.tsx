@@ -12,6 +12,7 @@ import {
   Target,
   FileText,
   BarChart3,
+  BookOpen,
   Archive,
   Settings,
   Plus,
@@ -51,6 +52,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
     { view: 'habits', label: 'Habits & Routines', icon: <ListChecks size={18} /> },
     { view: 'notes', label: 'Notes', icon: <FileText size={18} /> },
     { view: 'stats', label: 'Statistics', icon: <BarChart3 size={18} /> },
+    { view: 'reviews', label: 'Reviews', icon: <BookOpen size={18} /> },
     { view: 'archive', label: 'Archive', icon: <Archive size={18} /> },
   ];
 

@@ -8,6 +8,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { TaskEditorModal } from './components/TaskEditorModal';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import type { Task } from './types';
+import type { ReviewKey } from './types/reviews';
 import { format } from 'date-fns';
 
 // View Imports
@@ -25,6 +26,7 @@ const ProjectsView = lazy(() => import('./views/ProjectsView').then(({ ProjectsV
 const GoalsView = lazy(() => import('./views/GoalsView').then(({ GoalsView }) => ({ default: GoalsView })));
 const HabitsView = lazy(() => import('./views/HabitsView').then(({ HabitsView }) => ({ default: HabitsView })));
 const StatsView = lazy(() => import('./views/StatsView').then(({ StatsView }) => ({ default: StatsView })));
+const ReviewsView = lazy(() => import('./views/ReviewsView').then(({ ReviewsView }) => ({ default: ReviewsView })));
 const SettingsView = lazy(() => import('./views/SettingsView').then(({ SettingsView }) => ({ default: SettingsView })));
 
 class ViewBoundary extends Component<{ children: React.ReactNode; onLeave: () => void }, { failed: boolean }> {
@@ -52,6 +54,8 @@ const AppContent: React.FC = () => {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isTaskModalOpen, setIsTaskModalOpen] = useState<boolean>(false);
   const [taskModalDefaultDate, setTaskModalDefaultDate] = useState<string | undefined>(undefined);
+  const [taskModalDefaultTitle, setTaskModalDefaultTitle] = useState<string>();
+  const [reviewTarget, setReviewTarget] = useState<ReviewKey>();
 
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
 
@@ -83,6 +87,7 @@ const AppContent: React.FC = () => {
           e.preventDefault();
           setEditingTask(null);
           setTaskModalDefaultDate(undefined);
+          setTaskModalDefaultTitle(undefined);
           setIsTaskModalOpen(true);
           break;
         case 't':
@@ -124,9 +129,10 @@ const AppContent: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [setCurrentView, setSelectedDate, isTaskModalOpen, isShortcutsOpen]);
 
-  const handleOpenNewTask = (dateStr?: string) => {
+  const handleOpenNewTask = (dateStr?: string, title?: string) => {
     setEditingTask(null);
     setTaskModalDefaultDate(dateStr);
+    setTaskModalDefaultTitle(title);
     setIsTaskModalOpen(true);
   };
 
@@ -134,6 +140,10 @@ const AppContent: React.FC = () => {
     setEditingTask(task);
     setIsTaskModalOpen(true);
   };
+
+  useEffect(() => {
+    if (currentView !== 'reviews' && reviewTarget) setReviewTarget(undefined);
+  }, [currentView, reviewTarget]);
 
   if (loading || databaseNotice) {
     return (
@@ -166,7 +176,8 @@ const AppContent: React.FC = () => {
         <main className="main-content">
           <ViewBoundary key={currentView} onLeave={() => setCurrentView('overview')}>
             <Suspense fallback={<p className="view-feedback" role="status">Loading view…</p>}>
-              {currentView === 'overview' && <OverviewView onEditTask={handleEditTask} />}
+              {currentView === 'overview' && <OverviewView onEditTask={handleEditTask}
+                onOpenReview={(key) => { setReviewTarget(key); setCurrentView('reviews'); }} />}
               {currentView === 'today' && <DayView onEditTask={handleEditTask} />}
               {currentView === 'day' && <DayView onEditTask={handleEditTask} />}
               {currentView === 'week' && (
@@ -183,6 +194,8 @@ const AppContent: React.FC = () => {
               {currentView === 'habits' && <HabitsView />}
               {currentView === 'notes' && <NotesView />}
               {currentView === 'stats' && <StatsView />}
+              {currentView === 'reviews' && <ReviewsView initialKey={reviewTarget}
+                onOpenTask={(title, date) => handleOpenNewTask(date, title)} />}
               {currentView === 'focus' && <FocusView />}
               {currentView === 'archive' && <ArchiveView onEditTask={handleEditTask} />}
               {currentView === 'settings' && <SettingsView />}
@@ -198,6 +211,7 @@ const AppContent: React.FC = () => {
         isOpen={isTaskModalOpen}
         onClose={() => setIsTaskModalOpen(false)}
         defaultDate={taskModalDefaultDate}
+        defaultTitle={taskModalDefaultTitle}
       />
 
       <KeyboardShortcutsModal isOpen={isShortcutsOpen} onClose={() => setIsShortcutsOpen(false)} />

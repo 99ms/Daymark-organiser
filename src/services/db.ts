@@ -32,8 +32,10 @@ import { isEntityGoal, isHabitGoal, type EntityGoalData } from '../utils/entityG
 import { measuredLifecycle, settleExpiredMeasuredFocus } from './measuredTimers.ts';
 import { habitDayEligibility, resolveHabitVersion } from '../utils/habitSchedule.ts';
 import { changeLayout, validateHabitWidgetOptions, type OverviewLayoutChange } from '../utils/overviewWidgets.ts';
+import type { Review, ReviewKey } from '../types/reviews.ts';
 
 export interface WorkspaceData extends Partial<HabitData>, Partial<RoutineData> {
+  reviews?: Review[];
   measuredSessions?: MeasuredSession[];
   tasks: Task[];
   timeBlocks?: TimeBlock[];
@@ -62,7 +64,8 @@ type SettingRecord = (UserSettings & { id: 'user_settings' })
   | { id: 'workspace_generation'; generation: string }
   | { id: 'habit_delete_undo'; token: string; habitId: string; expiresAt: number }
   | { id: 'routine_delete_undo'; token: string; routineId: string; expiresAt: number }
-  | { id: 'project_delete_undo'; token: string };
+  | { id: 'project_delete_undo'; token: string }
+  | { id: 'review_delete_undo'; token: string; expiresAt: number; key: ReviewKey };
 
 export interface OrganiserDB extends DBSchema {
   tasks: {
@@ -83,6 +86,7 @@ export interface OrganiserDB extends DBSchema {
     'by-date': string; 'by-routine': string; 'by-slot': string; 'by-active': string;
   } };
   measuredSessions: { key: string; value: MeasuredSession; indexes: { 'by-habit': string; 'by-run': string; 'by-block': string } };
+  reviews: { key: ReviewKey; value: Review };
   priorities: { key: string; value: Priority };
   categories: { key: string; value: Category };
   projects: { key: string; value: Project };
@@ -94,8 +98,12 @@ export interface OrganiserDB extends DBSchema {
 }
 
 const DB_NAME = 'DailyOrganiserDB';
-const DB_VERSION = 8;
+const DB_VERSION = 9;
 export const DATABASE_UPGRADE_BLOCKED = 'daymark-database-upgrade-blocked';
+
+export function addReviewsStore(db: Pick<IDBPDatabase<OrganiserDB>, 'createObjectStore'>) {
+  db.createObjectStore('reviews', { keyPath: ['cadence', 'period.from', 'period.until'] });
+}
 
 let dbPromise: Promise<IDBPDatabase<OrganiserDB>> | null = null;
 
@@ -103,6 +111,8 @@ export function getDB() {
   if (!dbPromise) {
     dbPromise = openDB<OrganiserDB>(DB_NAME, DB_VERSION, {
       upgrade(db, oldVersion, _newVersion, tx) {
+        addReviewsStore(db);
+        if (oldVersion === 8) return;
         const initializeExistingPreferences = () => {
           const settings = tx.objectStore('settings');
           void settings.get('user_settings').then((current) => current ? undefined : settings.put({ ...DEFAULT_SETTINGS, id: 'user_settings' }))
@@ -213,7 +223,7 @@ export const goalStores = ['goals', 'tasks', 'slots', 'settings', 'habits', 'hab
 const workspaceStores = [...collections, 'series', 'slots', 'timeBlocks', 'settings'] as const;
 export const habitStores = ['habits', 'habitVersions', 'habitPauses', 'habitEntries', 'habitCredits'] as const;
 export const routineStores = ['routines', 'routineRuns'] as const;
-const recoveryStores = [...workspaceStores, ...habitStores, ...routineStores, 'measuredSessions', 'safety_snapshots'] as const;
+const recoveryStores = [...workspaceStores, ...habitStores, ...routineStores, 'measuredSessions', 'reviews', 'safety_snapshots'] as const;
 
 type WorkspaceTransaction<Mode extends 'readonly' | 'readwrite' = 'readonly' | 'readwrite'> =
   IDBPTransaction<OrganiserDB, typeof workspaceStores | typeof recoveryStores, Mode>;
@@ -295,7 +305,7 @@ export async function reconcileGoalRecords(tx: GoalTransaction<'readwrite'>, now
   return true;
 }
 
-type PortableCollections = HabitData & RoutineData & { measuredSessions: MeasuredSession[] };
+type PortableCollections = HabitData & RoutineData & { measuredSessions: MeasuredSession[]; reviews: Review[] };
 
 async function readWorkspace(tx: WorkspaceTransaction, additional?: PortableCollections) {
   const [tasks, priorities, categories, projects, goals, notes, templates, preferences, timer, revision, focus] = await Promise.all([
@@ -320,13 +330,13 @@ async function readWorkspace(tx: WorkspaceTransaction, additional?: PortableColl
 }
 
 async function readPortableCollections(tx: IDBPTransaction<OrganiserDB, typeof recoveryStores, 'readonly' | 'readwrite'>): Promise<PortableCollections> {
-  const [habits, habitVersions, habitPauses, habitEntries, habitCredits, routines, routineRuns, measuredSessions] = await Promise.all([
+  const [habits, habitVersions, habitPauses, habitEntries, habitCredits, routines, routineRuns, measuredSessions, reviews] = await Promise.all([
     tx.objectStore('habits').getAll(), tx.objectStore('habitVersions').getAll(), tx.objectStore('habitPauses').getAll(),
     tx.objectStore('habitEntries').getAll(), tx.objectStore('habitCredits').getAll(),
     tx.objectStore('routines').getAll(), tx.objectStore('routineRuns').getAll(),
-    tx.objectStore('measuredSessions').getAll(),
+    tx.objectStore('measuredSessions').getAll(), tx.objectStore('reviews').getAll(),
   ]);
-  return { habits, habitVersions, habitPauses, habitEntries, habitCredits, routines, routineRuns, measuredSessions };
+  return { habits, habitVersions, habitPauses, habitEntries, habitCredits, routines, routineRuns, measuredSessions, reviews };
 }
 
 export async function readWorkspaceSnapshot(database?: IDBPDatabase<OrganiserDB>) {
@@ -644,6 +654,8 @@ export async function replaceWorkspace(request: Replacement, expectedGeneration:
     await tx.objectStore('series').clear();
     await tx.objectStore('slots').clear();
     await tx.objectStore('timeBlocks').clear();
+    await tx.objectStore('reviews').clear();
+    await writePortableRows(data.reviews, (row) => tx.objectStore('reviews').add(row));
     for (const name of [...habitStores, ...routineStores, 'measuredSessions'] as const) await tx.objectStore(name).clear();
     const habits = tx.objectStore('habits');
     const versions = tx.objectStore('habitVersions');
@@ -671,6 +683,7 @@ export async function replaceWorkspace(request: Replacement, expectedGeneration:
     await settings.delete('project_delete_undo');
     await settings.delete('habit_delete_undo');
     await settings.delete('routine_delete_undo');
+    await settings.delete('review_delete_undo');
     await settings.put({ id: 'workspace_generation', generation: crypto.randomUUID() });
   });
   notifyWorkspaceChange('habits');

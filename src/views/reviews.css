@@ -1,0 +1,206 @@
+.daily-review {
+  display: grid;
+  gap: 1rem;
+  max-width: 64rem;
+  margin-inline: auto;
+  min-width: 0;
+}
+
+.review-heading, .review-status, .review-date, .review-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.review-heading {
+  justify-content: space-between;
+  align-items: end;
+}
+
+.review-heading h1, .review-card h2, .review-feedback {
+  margin: 0;
+}
+
+.review-date {
+  align-items: end;
+}
+
+.review-date label, .review-fields label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.review-date .btn, .review-date input, .review-date select {
+  min-height: 2.65rem;
+}
+
+.review-date input {
+  width: 9.75rem;
+  max-width: 100%;
+}
+
+.review-card {
+  display: grid;
+  gap: 0.85rem;
+  justify-items: start;
+  padding: clamp(0.8rem, 2.5vw, 1.25rem);
+  min-width: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+}
+
+.review-card p, .review-metrics {
+  margin: 0;
+}
+
+.review-meta {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.review-feedback:empty {
+  margin-block: -0.5rem;
+}
+
+.review-message {
+  color: var(--text-primary);
+  border-inline-start: 0.2rem solid var(--accent-primary);
+  padding-inline-start: 0.65rem;
+}
+
+.review-metrics, .review-fields {
+  display: grid;
+  gap: 0.8rem;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+
+.review-metrics > div {
+  padding: 0.7rem;
+  min-width: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.review-metrics dd {
+  margin-inline-start: 0;
+}
+
+.review-metrics dd:first-of-type {
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+.review-fields textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 5rem;
+}
+
+.review-ratings {
+  padding: 0.55rem 0 0;
+  margin: 0;
+  border: 0;
+}
+
+.review-ratings legend {
+  font-weight: 600;
+}
+
+.review-wide, .review-priority {
+  width: 100%;
+  min-width: 0;
+}
+
+.review-priority {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.review-fields :is(select, input), .review-priority select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.review-details > details {
+  padding-block: 0.65rem;
+  border-block-start: 1px solid var(--border-color);
+}
+
+.review-card summary {
+  cursor: pointer;
+}
+
+.review-breakdown, .review-list {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0.45rem 0 0;
+  padding: 0;
+}
+
+.review-list li, .review-breakdown > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.review-breakdown dd {
+  margin: 0;
+}
+
+.review-breakdown dt {
+  font-weight: 600;
+}
+
+.review-list button, .overview-reviews > button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+}
+
+.overview-reviews {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.overview-reviews :is(h3, h4, p) {
+  margin-block: 0.45rem;
+}
+
+.review-priority-lines {
+  padding-inline-start: 1.4rem;
+}
+
+.review-delete {
+  margin-inline-start: auto;
+}
+
+.daily-review :focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+html:not([style*="--accent-primary"]) .daily-review :is(input, select, textarea) {
+  border-color: var(--control-border);
+}
+
+html:not([style*="--accent-primary"]) .daily-review .btn-primary {
+  background: var(--action-fill, #4f46e5);
+}
+
+html:not([style*="--accent-primary"]) .daily-review .btn-primary:hover {
+  background: var(--action-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .daily-review :is(button, input, select, textarea) {
+    transition: none;
+  }
+}

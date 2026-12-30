@@ -1,4 +1,5 @@
 import { validateGoal, validateProject } from '../utils/projectGoals.ts';
+import { validateReviews } from '../utils/reviewRecords.ts';
 import { validateHabitData } from './habitBackup.ts';
 import { validateRoutineData } from './routineBackup.ts';
 import { validateMeasuredSessions } from './measuredBackup.ts';
@@ -254,6 +255,7 @@ export function normalizeWorkspace(value: unknown): WorkspaceData {
       }) };
     }),
     settings,
+    reviews: validateReviews(source.reviews),
   } as unknown as WorkspaceData;
 }
 

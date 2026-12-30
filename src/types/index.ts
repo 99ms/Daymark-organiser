@@ -11,6 +11,7 @@ export type ViewMode =
   | 'habits'
   | 'notes'
   | 'stats'
+  | 'reviews'
   | 'focus'
   | 'archive'
   | 'settings';
