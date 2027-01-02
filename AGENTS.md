@@ -1,6 +1,6 @@
 # Daymark Organiser
 
-The prepared build version is `0.6.0-beta.1`. Package metadata supplies the version in the sidebar BETA tooltip.
+The prepared build version is `0.6.0-beta.2`. Package metadata supplies the version in the sidebar BETA tooltip.
 
 ## Architecture
 
@@ -588,3 +588,13 @@ git --no-pager diff --cached
 - Disposable Edge QA used the production preview under /Daymark-organiser/. Coverage included authoring from a copied task, applying both date options, stale edits across tabs, deletion without removing tasks, a preset draft and save, task and habit delivery, dismissal, and native exact-file JSON reimport. The template editor passed 320, 360, 390, 768, 1024 and 1440 px checks and keyboard dismissal with restored focus. Light, Dark and AMOLED passed smoke checks.
 - Initial minified JavaScript with preloads is 464.92 kB, compared with 461.67 kB in v0.5.0-beta.2. The Templates view and reminder monitor remain lazy. Reminder planning reuses the loaded task snapshot and reads live task records only when claiming due alerts. Closed-app delivery, broader browser and assistive-technology testing, and real device sleep remain outside the verified coverage.
 - Phase 13 is next on the roadmap. Phase 12.3 is the v0.6.0-beta.1 prerelease, based on v0.5.0-beta.2. Its dated changelog entry supplies the GitHub prerelease notes.
+
+## Phase 13 installability, offline use, and mobile navigation
+
+- The production Vite build emits a scope-relative service worker and a versioned HTML shell. A build fingerprint covers the worker, HTML, app assets and install assets. Installation precaches the shell and all lazy chunks together. A failed installation discards its candidate cache and leaves the active build usable. The worker handles only the scoped app entry and exact precached GET requests. Workspace records, exports and unrelated requests stay outside Cache Storage.
+- A successful update waits until the old controlled tabs and installed windows close. Daymark shows a notice without interrupting an editor. Cache cleanup is scoped to Daymark and defers while another worker is installing or waiting. The browser's install dialog is used when available. Offline setup is enabled in the production build and can be tested with the Vite preview at /Daymark-organiser/.
+- The mobile navigation starts closed and keeps desktop collapse state separate. The drawer traps keyboard focus, restores it to the menu button and makes background controls inert. The shell uses the dynamic viewport and safe-area insets. Mobile date and navigation controls have larger touch targets, and reduced motion disables drawer transitions.
+- IndexedDB remains v9. Four focused service-worker regressions bring the Node 24 suite to 224 tests. Lint, production build and tracked and untracked whitespace checks passed. The build adds no dependencies. Initial minified JavaScript with preloads is 469.22 kB, compared with 464.92 kB at v0.6.0-beta.1. The first offline setup precaches 56 files totaling about 983 kB before compression.
+- Disposable Edge production-preview QA reported zero installability errors. It verified the initial online setup, opening a previously unvisited view offline, task and timer persistence across offline reload, exact-file backup and reimport offline, and reopening offline in the same profile. Native requests verified that a failed candidate left the active build usable and a successful candidate waited for two tabs to close before activating. Installed-app OS integration and a physical-device offline launch remain unverified.
+- Touch emulation and keyboard checks verified drawer focus trapping, Escape and focus restoration, editor handoff and reduced motion. Overview, Day View, Reviews, Templates and Settings passed at 320, 360, 390, 768, 1024 and 1440 px. Physical mobile keyboard, cross-browser installation and comprehensive assistive-technology checks remain open.
+- Phase 13 is the v0.6.0-beta.2 prerelease, based on v0.6.0-beta.1. Before publishing, verify the tagged SHA's Pages deployment, then check the live version badge, service-worker registration and offline reopening in a disposable profile. Use the dated changelog entry for the GitHub prerelease notes.

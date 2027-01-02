@@ -1,4 +1,4 @@
-import React, { Component, Suspense, lazy, useState, useEffect } from 'react';
+import React, { Component, Suspense, lazy, useState, useEffect, useRef } from 'react';
 import { OrganiserProvider } from './context/OrganiserContext';
 import { useOrganiser } from './context/useOrganiser';
 import { Sidebar } from './components/Sidebar';
@@ -7,6 +7,7 @@ import { GlobalTimerIndicator } from './components/GlobalTimerIndicator';
 import { ToastContainer } from './components/ToastContainer';
 import { TaskEditorModal } from './components/TaskEditorModal';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import { PlatformNotice } from './components/PlatformStatus';
 import type { Task } from './types';
 import type { ReviewKey } from './types/reviews';
 import { format } from 'date-fns';
@@ -30,6 +31,7 @@ const ReviewsView = lazy(() => import('./views/ReviewsView').then(({ ReviewsView
 const TemplatesView = lazy(() => import('./views/TemplatesView'));
 const ReminderMonitor = lazy(() => import('./components/ReminderMonitor'));
 const SettingsView = lazy(() => import('./views/SettingsView').then(({ SettingsView }) => ({ default: SettingsView })));
+const mobileQuery = '(max-width: 768px)';
 
 class ViewBoundary extends Component<{ children: React.ReactNode; onLeave: () => void; fallback?: React.ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -61,6 +63,21 @@ const AppContent: React.FC = () => {
   const [reviewTarget, setReviewTarget] = useState<ReviewKey>();
 
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
+  const [mobile, setMobile] = useState(() => window.matchMedia(mobileQuery).matches);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const drawerOpen = mobile && menuOpen;
+
+  useEffect(() => {
+    const query = window.matchMedia(mobileQuery);
+    const syncLayout = () => {
+      setMobile(query.matches);
+      if (!query.matches) setMenuOpen(false);
+    };
+    query.addEventListener('change', syncLayout);
+    syncLayout();
+    return () => query.removeEventListener('change', syncLayout);
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -170,17 +187,21 @@ const AppContent: React.FC = () => {
 
   return (
     <div className="app-container">
-      <Sidebar onOpenNewTaskModal={() => handleOpenNewTask()} />
+      <Sidebar mobile={mobile} drawerOpen={drawerOpen} onCloseDrawer={() => setMenuOpen(false)} menuButton={menuButton}
+        onOpenNewTaskModal={() => handleOpenNewTask()} />
 
-      <div className="main-layout">
-        <Header onOpenShortcutsModal={() => setIsShortcutsOpen(true)} />
+      <div className="main-layout" inert={drawerOpen}>
+        <a className="skip-to-content" href="#daymark-main">Skip to content</a>
+        <Header onOpenShortcutsModal={() => setIsShortcutsOpen(true)}
+          onOpenNavigation={() => setMenuOpen(true)} navigationOpen={drawerOpen} menuButton={menuButton} />
+        <PlatformNotice />
         <GlobalTimerIndicator />
         {settings.notificationsEnabled && <ViewBoundary onLeave={() => setCurrentView('overview')}
           fallback={<p className="view-feedback" role="alert">Reminders could not load. Reload Daymark to retry.</p>}>
           <Suspense fallback={null}><ReminderMonitor openTask={handleEditTask} /></Suspense>
         </ViewBoundary>}
 
-        <main className="main-content">
+        <main id="daymark-main" className="main-content" tabIndex={-1}>
           <ViewBoundary key={currentView} onLeave={() => setCurrentView('overview')}>
             <Suspense fallback={<p className="view-feedback" role="status">Loading view…</p>}>
               {currentView === 'overview' && <OverviewView onEditTask={handleEditTask}
@@ -212,7 +233,7 @@ const AppContent: React.FC = () => {
         </main>
       </div>
 
-      <ToastContainer />
+      <ToastContainer inert={drawerOpen} />
 
       <TaskEditorModal
         task={editingTask}

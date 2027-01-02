@@ -4,6 +4,7 @@ import type { SafetySnapshot } from '../services/db';
 import type { CustomTheme, ThemeTokens } from '../types';
 import { applyThemeTokens, clearCustomThemeTokens, calculateContrastRatio } from '../utils/themeUtils';
 import { downloadText } from '../utils/downloadText';
+import { PlatformSettings } from '../components/PlatformStatus';
 import {
   Settings,
   Palette,
@@ -600,6 +601,7 @@ export const SettingsView: React.FC = () => {
         </div>
       </div>
 
+      <PlatformSettings />
       <section className="management-card" aria-labelledby="reminder-settings-title">
         <h3 id="reminder-settings-title">In-app reminders</h3>
         <label className="management-actions">

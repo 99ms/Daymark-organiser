@@ -1,6 +1,6 @@
 # Daymark Organiser
 
-[![Version v0.6.0-beta.1](https://img.shields.io/badge/version-v0.6.0--beta.1-blue)](CHANGELOG.md#060-beta1---2027-01-02)
+[![Version v0.6.0-beta.2](https://img.shields.io/badge/version-v0.6.0--beta.2-blue)](CHANGELOG.md#060-beta2---2027-01-02)
 
 Daymark is a local-first personal productivity manager. Plan your days, build habits, run routines, track time, and review progress across projects and goals. Daymark requires no account and keeps your workspace in your browser.
 
@@ -154,18 +154,24 @@ npm run preview
 
 ## 🔐 Data, Privacy & Backups
 
-Daymark stores your workspace locally in your browser using IndexedDB v8. Tasks, notes, habits, routines, planner data, goals, and preferences stay on the device. Browser storage is tied to the site and browser profile, so clearing site data or losing access to that profile can remove your workspace and local snapshots.
+Daymark stores your workspace locally in your browser using IndexedDB v9. Tasks, notes, habits, routines, planner data, goals, and preferences stay on the device. Browser storage is tied to the site and browser profile, so clearing site data or losing access to that profile can remove your workspace and local snapshots.
 
 - **Back up regularly.** In **Settings → Data Resilience & Local Safety**, choose **Export Backup (JSON)** and copy the file somewhere safe. Exports include habit and routine history, planner blocks, timer sessions, projects, goals, milestones, frozen progress, themes, and dashboard preferences. When a timer is running, the export includes a copy of elapsed work without stopping tracking.
 - **Recover from a backup.** **Import Backup JSON** validates the file and replaces the workspace atomically. Daymark keeps five rolling local safety snapshots and saves the outgoing workspace before an import, reset, or snapshot restore. The incoming workspace starts with its timer and Focus session cleared. Active routine runs appear as interrupted history with their recorded outcomes preserved.
+
+## Install and use offline
+
+Open Daymark online once and wait for **Settings → Install and use offline** to show that it is ready. Daymark then opens and saves changes in the same browser profile while offline, including views you have yet to visit. The service worker caches app files. Your workspace stays in IndexedDB.
+
+Choose **Install Daymark** when available, or use **Install** or **Add to Home Screen** in your browser menu. When an update is ready, save any open edits, close all Daymark tabs and installed windows, then reopen. The current build stays usable while the update downloads.
 
 ---
 
 ## 🏷️ Beta Status
 
-This build is **v0.6.0-beta.1**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The changelog covers task templates, routine presets, in-app reminders, and validation. [Changelog](CHANGELOG.md#060-beta1---2027-01-02)
+This build is **v0.6.0-beta.2**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The changelog covers installation, offline use, mobile navigation, and validation. [Changelog](CHANGELOG.md#060-beta2---2027-01-02)
 
-Cross-midnight plans require separate daily blocks. Habit timezone migration, standalone activity timers, background notifications, and PWA installation remain deferred. Comprehensive screen-reader and custom-theme contrast testing, broader browser and operating-system coverage, physical sleep, and long-session profiling remain open. Some daylight-saving-time boundaries and transaction failures were tested under simulated conditions. Completion timestamps synthesized by older versions have limited provenance.
+Cross-midnight plans require separate daily blocks. Habit timezone migration, standalone activity timers, and closed-app notifications remain deferred. Comprehensive screen-reader and custom-theme contrast testing, broader browser and operating-system coverage, physical sleep, and long-session profiling remain open. Some daylight-saving-time boundaries and transaction failures were tested under simulated conditions. Completion timestamps synthesized by older versions have limited provenance.
 
 ---
 

@@ -2,13 +2,13 @@ import React from 'react';
 import { useOrganiser } from '../context/useOrganiser';
 import { X, Info, CheckCircle2, AlertCircle } from 'lucide-react';
 
-export const ToastContainer: React.FC = () => {
+export const ToastContainer: React.FC<{ inert?: boolean }> = ({ inert }) => {
   const { toasts, removeToast } = useOrganiser();
 
   if (toasts.length === 0) return null;
 
   return (
-    <div className="toast-container" aria-live="polite">
+    <div className="toast-container" aria-live="polite" inert={inert}>
       {toasts.map((toast) => (
         <div key={toast.id} className={`toast toast-${toast.type || 'info'}`}>
           {toast.type === 'success' && <CheckCircle2 size={18} style={{ color: '#10b981' }} />}

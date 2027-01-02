@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
 import type { ViewMode } from '../types';
 import {
@@ -22,18 +22,35 @@ import {
   Flame,
   Clock,
   ListChecks,
+  X,
 } from 'lucide-react';
 import { isTaskOverdue } from '../utils/taskUtils';
 import { format } from 'date-fns';
 import { version } from '../../package.json';
+import { useModalFocus } from '../utils/useModalFocus';
 
 interface SidebarProps {
   onOpenNewTaskModal: () => void;
+  mobile: boolean;
+  drawerOpen: boolean;
+  onCloseDrawer: () => void;
+  menuButton: React.RefObject<HTMLButtonElement | null>;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal, mobile, drawerOpen, onCloseDrawer, menuButton }) => {
   const { currentView, setCurrentView, tasks, setSelectedDate } = useOrganiser();
-  const [collapsed, setCollapsed] = useState(false);
+  const [compact, setCompact] = useState(false);
+  const collapsed = !mobile && compact;
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const drawer = useModalFocus<HTMLElement>({
+    isOpen: drawerOpen, onClose: onCloseDrawer, initialFocusRef: closeButton, returnFocusRef: menuButton,
+  });
+
+  function selectView(view: ViewMode) {
+    setCurrentView(view);
+    if (view === 'today') setSelectedDate(todayStr);
+    if (mobile) onCloseDrawer();
+  }
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
   const todayTasksCount = tasks.filter((t) => !t.archived && !t.completed && t.dueDate === todayStr).length;
@@ -60,13 +77,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
 
   return (
     <>
-      {/* Mobile Drawer Backdrop */}
-      <div
-        className={`sidebar-backdrop ${!collapsed ? 'show' : ''}`}
-        onClick={() => setCollapsed(true)}
-      />
-
-      <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
+      {mobile && <div className={`sidebar-backdrop ${drawerOpen ? 'show' : ''}`} aria-hidden="true" onClick={onCloseDrawer} />}
+      <aside id="app-navigation" ref={drawer} className={`sidebar ${collapsed ? 'collapsed' : ''} ${drawerOpen ? 'drawer-open' : ''}`}
+        inert={mobile && !drawerOpen} role={drawerOpen ? 'dialog' : undefined} aria-modal={drawerOpen || undefined}
+        aria-label={drawerOpen ? 'Daymark menu' : undefined}>
         <div className="sidebar-header">
           {!collapsed && (
             <div className="sidebar-logo">
@@ -92,19 +106,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
             </div>
           )}
           <button
-            onClick={() => setCollapsed(!collapsed)}
+            ref={closeButton}
+            type="button"
+            onClick={mobile ? onCloseDrawer : () => setCompact(!compact)}
             className="btn-icon sidebar-toggle-btn"
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={mobile ? 'Close menu' : collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
-            {collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
+            {mobile ? <X size={20} /> : collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
           </button>
         </div>
 
         <div style={{ padding: collapsed ? '0.85rem 0.5rem' : '0.85rem' }}>
           <button
             onClick={() => {
+              if (mobile) onCloseDrawer();
               onOpenNewTaskModal();
-              if (window.innerWidth <= 768) setCollapsed(true);
             }}
             className="btn btn-primary"
             style={{ width: '100%', padding: collapsed ? '0.55rem 0' : '0.55rem 1.1rem', justifyContent: 'center' }}
@@ -116,15 +132,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
           </button>
         </div>
 
-        <nav className="sidebar-nav">
+        <nav className="sidebar-nav" aria-label="Daymark views">
           {!collapsed && overdueCount > 0 && (
             <button
               type="button"
-              onClick={() => {
-                setCurrentView('today');
-                setSelectedDate(todayStr);
-                if (window.innerWidth <= 768) setCollapsed(true);
-              }}
+              onClick={() => selectView('today')}
               className="nav-item"
               style={{
                 width: '100%',
@@ -147,13 +159,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
           {navItems.map((item) => (
             <button
               key={item.view}
-              onClick={() => {
-                setCurrentView(item.view);
-                if (item.view === 'today') setSelectedDate(todayStr);
-                if (window.innerWidth <= 768) setCollapsed(true);
-              }}
+              type="button"
+              onClick={() => selectView(item.view)}
               className={`nav-item ${currentView === item.view ? 'active' : ''}`}
               title={item.label}
+              aria-current={currentView === item.view ? 'page' : undefined}
             >
               {item.icon}
               {!collapsed && <span>{item.label}</span>}
@@ -165,12 +175,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
 
           {!collapsed && <div className="nav-section-title" style={{ marginTop: '0.5rem' }}>Preferences</div>}
           <button
-            onClick={() => {
-              setCurrentView('settings');
-              if (window.innerWidth <= 768) setCollapsed(true);
-            }}
+            type="button"
+            onClick={() => selectView('settings')}
             className={`nav-item ${currentView === 'settings' ? 'active' : ''}`}
             title="Settings"
+            aria-current={currentView === 'settings' ? 'page' : undefined}
           >
             <Settings size={18} />
             {!collapsed && <span>Settings</span>}

@@ -5,6 +5,25 @@ All notable changes to the Daymark Organiser project will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0-beta.2] - 2027-01-02
+
+### Added
+
+- **Install Daymark.** Settings shows when offline setup is complete and offers the browser's install prompt where available. Supported browsers can also install Daymark through their own menus.
+- **Offline use.** After the first successful online setup, Daymark can reopen offline and load views you have yet to visit. Workspace edits, timers, and JSON backup and recovery continue to use local IndexedDB storage.
+- **Mobile navigation.** The menu starts closed, traps keyboard focus while open, and restores focus on dismissal. The layout accommodates mobile safe areas and larger navigation controls, with reduced motion support.
+
+### Reliability and compatibility
+
+- Each offline build caches its own HTML and assets together. An incomplete update leaves the active build usable. A ready update waits for existing Daymark tabs and windows to close before activating.
+- The app cache contains production files. Workspace records and backups stay outside Cache Storage. IndexedDB remains v9 and backups keep the existing format.
+
+### Verification and limitations
+
+- All 224 tests passed on Node 24, including four service-worker regressions. Lint and the production build passed. Disposable Edge verified installability, offline reopening, task and timer persistence, exact backup reimport, and waiting and failed updates. Five views passed layout checks at six widths.
+- Offline setup precaches 56 files totaling about 983 kB before compression. The app shell and its lazy chunks are available after setup.
+- OS-level installation, physical mobile keyboards, cross-browser installation, and comprehensive assistive-technology testing remain open. In-app reminders require Daymark to be open.
+
 ## [0.6.0-beta.1] - 2027-01-02
 
 ### Added

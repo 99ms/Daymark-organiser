@@ -138,15 +138,17 @@ input:focus, textarea:focus, select:focus {
 .app-container {
   display: flex;
   height: 100vh;
-  width: 100vw;
+  height: 100dvh;
+  width: 100%;
   overflow: hidden;
 }
 
 .main-layout {
   flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  height: 100vh;
   overflow: hidden;
   position: relative;
 }
@@ -158,11 +160,36 @@ input:focus, textarea:focus, select:focus {
   width: 100%;
 }
 
-@media (max-width: 768px) {
-  .main-content {
-    padding: 1rem 0.85rem;
-    padding-bottom: 4.5rem;
-  }
+.skip-to-content {
+  position: absolute;
+  z-index: 21;
+  top: 0.5rem;
+  left: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 2px solid var(--border-focus);
+  border-radius: var(--radius-md);
+}
+
+.skip-to-content:not(:focus) {
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.platform-notice {
+  flex-shrink: 0;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--font-sm);
+}
+
+.platform-notice p {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--border-color);
 }
 
 /* Sidebar (Scales down to 230px width, 58px header height) */
@@ -563,6 +590,11 @@ input:focus, textarea:focus, select:focus {
     display: inline-flex;
   }
 
+  .main-layout {
+    padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
+
   /* Sidebar Drawer Transformation */
   .sidebar-backdrop {
     display: block;
@@ -586,19 +618,25 @@ input:focus, textarea:focus, select:focus {
     top: 0;
     left: 0;
     bottom: 0;
-    width: 270px !important;
+    width: min(270px, calc(100% - 2rem));
+    padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+    padding-inline-start: env(safe-area-inset-left, 0px);
     z-index: 100;
     transform: translateX(-100%);
     transition: transform var(--transition-normal);
     box-shadow: var(--shadow-lg);
   }
 
-  .sidebar:not(.collapsed) {
+  .sidebar.drawer-open {
     transform: translateX(0);
   }
 
-  .sidebar.collapsed {
-    transform: translateX(-100%);
+  .sidebar-nav .nav-item, .sidebar-toggle-btn, .top-header :is(.btn, .btn-icon, input[type="date"]) {
+    min-height: 44px;
+  }
+
+  .sidebar-toggle-btn, .top-header .btn-icon {
+    min-width: 44px;
   }
 
   /* Header & Main Content Adjustments */
@@ -623,7 +661,6 @@ input:focus, textarea:focus, select:focus {
 
   .main-content {
     padding: 1rem 0.85rem;
-    padding-bottom: 5rem;
   }
 
   /* Grid & Card Reflow */
@@ -645,20 +682,32 @@ input:focus, textarea:focus, select:focus {
 
   /* Modals Mobile Sizing */
   .modal-overlay {
-    padding: 0.75rem;
+    padding: max(0.75rem, env(safe-area-inset-top, 0px)) max(0.75rem, env(safe-area-inset-right, 0px))
+      max(0.75rem, env(safe-area-inset-bottom, 0px)) max(0.75rem, env(safe-area-inset-left, 0px));
   }
 
-  .modal-card {
+  .modal-overlay .modal-card {
     padding: 1.1rem;
-    max-height: 94vh;
+    max-height: 100%;
+    overscroll-behavior: contain;
   }
 
   /* Toast Container */
   .toast-container {
-    left: 1rem;
-    right: 1rem;
-    bottom: 1rem;
+    left: max(1rem, env(safe-area-inset-left, 0px));
+    right: max(1rem, env(safe-area-inset-right, 0px));
+    bottom: max(1rem, env(safe-area-inset-bottom, 0px));
   }
+}
+
+@media (max-width: 768px) and (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"]), select, textarea {
+    font-size: max(16px, var(--font-base));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar, .sidebar-backdrop { transition: none; }
 }
 
 /* Small Mobile Screens (<= 430px) */

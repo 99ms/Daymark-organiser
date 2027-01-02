@@ -6,9 +6,12 @@ import { format, parseISO } from 'date-fns';
 
 interface HeaderProps {
   onOpenShortcutsModal: () => void;
+  onOpenNavigation: () => void;
+  navigationOpen: boolean;
+  menuButton: React.RefObject<HTMLButtonElement | null>;
 }
 
-export const Header: React.FC<HeaderProps> = ({ onOpenShortcutsModal }) => {
+export const Header: React.FC<HeaderProps> = ({ onOpenShortcutsModal, onOpenNavigation, navigationOpen, menuButton }) => {
   const {
     selectedDate,
     setSelectedDate,
@@ -38,12 +41,13 @@ export const Header: React.FC<HeaderProps> = ({ onOpenShortcutsModal }) => {
     <header className="top-header">
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
         <button
-          onClick={() => {
-            const sidebarBtn = document.querySelector('.sidebar-toggle-btn') as HTMLButtonElement;
-            if (sidebarBtn) sidebarBtn.click();
-          }}
+          ref={menuButton}
+          type="button"
+          onClick={onOpenNavigation}
           className="btn-icon mobile-menu-btn"
-          title="Open Menu"
+          aria-label="Open menu"
+          aria-controls="app-navigation"
+          aria-expanded={navigationOpen}
         >
           <Menu size={20} />
         </button>
@@ -54,9 +58,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenShortcutsModal }) => {
 
         <input
           type="date"
+          aria-label="Selected date"
           value={selectedDate}
           onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
-          style={{ width: '135px', cursor: 'pointer', fontSize: 'var(--font-md)', minHeight: '36px' }}
+          style={{ width: '135px', cursor: 'pointer' }}
         />
 
         <span className="header-date-title" style={{ fontSize: 'var(--font-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>
@@ -68,6 +73,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenShortcutsModal }) => {
         <Search className="search-icon" size={18} />
         <input
           type="text"
+          aria-label="Search tasks, notes, and categories"
           placeholder="Search tasks, notes, categories (Ctrl+K)..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}

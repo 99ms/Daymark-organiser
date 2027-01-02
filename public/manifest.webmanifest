@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Daymark Organiser",
+  "short_name": "Daymark",
+  "description": "A local-first personal organiser for tasks, planning, habits, and reviews.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    { "src": "icons/daymark-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/daymark-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/daymark-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

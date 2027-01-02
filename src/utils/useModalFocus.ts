@@ -18,19 +18,20 @@ interface UseModalFocusOptions {
   isOpen: boolean;
   onClose: () => void;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
 }
 
-export function useModalFocus({ isOpen, onClose, initialFocusRef }: UseModalFocusOptions) {
-  const modalRef = useRef<HTMLDivElement>(null);
+export function useModalFocus<T extends HTMLElement = HTMLDivElement>({
+  isOpen, onClose, initialFocusRef, returnFocusRef,
+}: UseModalFocusOptions) {
+  const modalRef = useRef<T>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const closeModal = useEffectEvent(onClose);
 
   useEffect(() => {
     if (isOpen) {
       // 1. Remember triggering element to restore focus when modal closes
-      if (document.activeElement instanceof HTMLElement) {
-        triggerRef.current = document.activeElement;
-      }
+      triggerRef.current = returnFocusRef?.current ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
 
       // 2. Set initial focus after DOM render
       const focusTimer = window.setTimeout(() => {
@@ -95,7 +96,7 @@ export function useModalFocus({ isOpen, onClose, initialFocusRef }: UseModalFocu
         }
       };
     }
-  }, [isOpen, initialFocusRef]);
+  }, [isOpen, initialFocusRef, returnFocusRef]);
 
   return modalRef;
 }
