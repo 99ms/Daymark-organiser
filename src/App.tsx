@@ -27,9 +27,11 @@ const GoalsView = lazy(() => import('./views/GoalsView').then(({ GoalsView }) =>
 const HabitsView = lazy(() => import('./views/HabitsView').then(({ HabitsView }) => ({ default: HabitsView })));
 const StatsView = lazy(() => import('./views/StatsView').then(({ StatsView }) => ({ default: StatsView })));
 const ReviewsView = lazy(() => import('./views/ReviewsView').then(({ ReviewsView }) => ({ default: ReviewsView })));
+const TemplatesView = lazy(() => import('./views/TemplatesView'));
+const ReminderMonitor = lazy(() => import('./components/ReminderMonitor'));
 const SettingsView = lazy(() => import('./views/SettingsView').then(({ SettingsView }) => ({ default: SettingsView })));
 
-class ViewBoundary extends Component<{ children: React.ReactNode; onLeave: () => void }, { failed: boolean }> {
+class ViewBoundary extends Component<{ children: React.ReactNode; onLeave: () => void; fallback?: React.ReactNode }, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
@@ -38,6 +40,7 @@ class ViewBoundary extends Component<{ children: React.ReactNode; onLeave: () =>
 
   render() {
     if (!this.state.failed) return this.props.children;
+    if (this.props.fallback !== undefined) return this.props.fallback;
     return <section className="view-feedback">
       <p role="alert">Daymark could not open this view.</p>
       <div className="management-actions">
@@ -49,7 +52,7 @@ class ViewBoundary extends Component<{ children: React.ReactNode; onLeave: () =>
 }
 
 const AppContent: React.FC = () => {
-  const { currentView, setCurrentView, setSelectedDate, loading, databaseNotice } = useOrganiser();
+  const { currentView, setCurrentView, setSelectedDate, loading, databaseNotice, settings } = useOrganiser();
 
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isTaskModalOpen, setIsTaskModalOpen] = useState<boolean>(false);
@@ -172,6 +175,10 @@ const AppContent: React.FC = () => {
       <div className="main-layout">
         <Header onOpenShortcutsModal={() => setIsShortcutsOpen(true)} />
         <GlobalTimerIndicator />
+        {settings.notificationsEnabled && <ViewBoundary onLeave={() => setCurrentView('overview')}
+          fallback={<p className="view-feedback" role="alert">Reminders could not load. Reload Daymark to retry.</p>}>
+          <Suspense fallback={null}><ReminderMonitor openTask={handleEditTask} /></Suspense>
+        </ViewBoundary>}
 
         <main className="main-content">
           <ViewBoundary key={currentView} onLeave={() => setCurrentView('overview')}>
@@ -196,6 +203,7 @@ const AppContent: React.FC = () => {
               {currentView === 'stats' && <StatsView />}
               {currentView === 'reviews' && <ReviewsView initialKey={reviewTarget}
                 onOpenTask={(title, date) => handleOpenNewTask(date, title)} />}
+              {currentView === 'templates' && <TemplatesView />}
               {currentView === 'focus' && <FocusView />}
               {currentView === 'archive' && <ArchiveView onEditTask={handleEditTask} />}
               {currentView === 'settings' && <SettingsView />}

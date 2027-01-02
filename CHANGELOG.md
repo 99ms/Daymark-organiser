@@ -5,6 +5,26 @@ All notable changes to the Daymark Organiser project will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0-beta.1] - 2027-01-02
+
+### Added
+
+- **Task templates.** Build reusable tasks and checklists from scratch or copy planning details from existing tasks. Apply a template to Quick Tasks or choose a shared due date. Dated copies can use saved due times and reminder offsets.
+- **Routine presets.** Start an editable routine from Morning planning, Focus preparation, End-of-day shutdown, or Weekly planning. Saving creates a routine definition with fresh step identities and manual activation by default.
+- **In-app reminders.** Enable reminders in Settings for timed tasks and eligible habits. Alerts appear while Daymark is in the foreground, with up to 15 minutes of catch-up on return. Tasks use their local due time, and habits use their saved timezone and current eligibility.
+
+### Data integrity and compatibility
+
+- Template application inserts the full batch in one transaction. Copies start open with unchecked subtasks. Stale edits and applications are rejected before they can change the workspace.
+- Reminder delivery checks the current task or habit and the workspace generation. Local receipts prevent duplicate alerts across tabs. Workspace backups retain the template, routine, and reminder settings and exclude delivery receipts.
+- IndexedDB remains v9. Existing v9 workspaces and older JSON backups continue to open.
+
+### Verification and limitations
+
+- All 220 automated tests passed on Node 24, including seven new regressions. Lint and the production build passed. Disposable Edge checks covered template application, stale edits across tabs, presets, task and habit reminders, exact JSON reimport, keyboard focus, six widths, and the three built-in themes.
+- Templates and the reminder monitor load on demand. Minified JavaScript with initial preloads is 464.92 kB, up from 461.67 kB in v0.5.0-beta.2.
+- Reminder delivery requires an open Daymark tab. Missing local times during a clock change are skipped, and repeated times use the earlier occurrence. Broader browser and assistive-technology coverage and physical device sleep remain open.
+
 ## [0.5.0-beta.2] - 2026-12-30
 
 ### Added

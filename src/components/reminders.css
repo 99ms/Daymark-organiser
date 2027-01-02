@@ -1,0 +1,34 @@
+.reminder-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.reminder-monitor {
+  flex-shrink: 0;
+  max-height: min(14rem, 40dvh);
+  overflow: auto;
+  background: var(--bg-card);
+  border-block-end: 1px solid var(--border-color);
+}
+
+.reminder-monitor ul {
+  margin: 0;
+  padding: 0.4rem 1rem;
+  list-style: none;
+}
+
+.reminder-monitor li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding-block: 0.35rem;
+  overflow-wrap: anywhere;
+}

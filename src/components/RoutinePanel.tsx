@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
 import { HABIT_INVALIDATION_PREFIX, HABIT_WORKSPACE_CHANGED } from '../services/db';
 import { readRoutineDashboard, readRoutineHistory, writeRoutine, type RoutineDashboard, type RoutineOperation } from '../services/routines';
-import type { RoutineDefinition, RoutineRun, RoutineStep } from '../types/routines';
+import type { RoutineDefinition, RoutineRun, RoutineStep, RoutineTemplate } from '../types/routines';
 import { formatHabitValue, parseHabitAmount, parseHabitDuration } from '../utils/habitConsistency';
 import { habitDate, shiftHabitDate } from '../utils/habitSchedule';
 import { nextRoutineDate, routineProgress } from '../utils/routineSchedule';
+import { ROUTINE_PRESETS, routineFromPreset } from '../utils/routinePresets';
 import { ACTIVE_TIMER_STORAGE_KEY } from '../utils/timerUtils';
 import { HabitDialog } from './HabitForms';
 import { RoutineEditor } from './RoutineEditor';
@@ -15,7 +16,7 @@ import { useMeasuredSessions } from '../utils/useMeasuredSessions';
 type Row = RoutineDashboard['rows'][number];
 type Offer = RoutineDashboard['offers'][string];
 type Overlay =
-  | { kind: 'edit'; routine?: RoutineDefinition }
+  | { kind: 'edit'; routine?: RoutineDefinition; preset?: RoutineTemplate }
   | { kind: 'delete'; routine: RoutineDefinition }
   | { kind: 'switch'; row: Row; previous: RoutineRun }
   | { kind: 'credit'; run: RoutineRun; step: RoutineStep; offer: Exclude<Offer, { reason: string }> };
@@ -120,6 +121,21 @@ export function RoutinePanel({ todayOnly, destination }: { todayOnly: boolean; d
       <button className="btn btn-secondary" aria-pressed={tab === 'manage'} onClick={() => setTab('manage')}>Manage routines</button>
       <button className="btn btn-secondary" aria-pressed={tab === 'history'} onClick={() => setTab('history')}>Execution history</button>
     </nav>}
+    {!todayOnly && tab === 'manage' && !archive && <details className="habit-panel">
+      <summary>Routine presets</summary>
+      <ul className="habit-items">
+        {ROUTINE_PRESETS.map((preset) => <li className="habit-item" key={preset.id}>
+          <div>
+            <strong>{preset.name}</strong>
+            <p>{preset.description}</p>
+          </div>
+          <button type="button" className="btn btn-secondary" disabled={busy} aria-label={`Use preset: ${preset.name}`}
+            onClick={() => setOverlay({ kind: 'edit', preset: routineFromPreset(preset, Intl.DateTimeFormat().resolvedOptions().timeZone) })}>
+            Use preset
+          </button>
+        </li>)}
+      </ul>
+    </details>}
     <div className="habit-feedback" role="status" aria-live="polite">{feedback}</div>
     {error && <p role="alert">{error} <button className="btn btn-secondary" onClick={() => { setError(''); refresh(); }}>Refresh routines</button></p>}
     {!dashboard && !error && <p role="status">Loading routines…</p>}
@@ -169,7 +185,7 @@ export function RoutinePanel({ todayOnly, destination }: { todayOnly: boolean; d
       </ul>
     </>}
     {!todayOnly && tab === 'history' && <RoutineHistory generation={workspaceGeneration} revision={revision} />}
-    {overlay?.kind === 'edit' && <RoutineEditor routine={overlay.routine} habits={dashboard?.habits ?? []} onClose={close}
+    {overlay?.kind === 'edit' && <RoutineEditor routine={overlay.routine} preset={overlay.preset} habits={dashboard?.habits ?? []} onClose={close}
       save={async (template) => { await submit(overlay.routine ? { ...identity(overlay.routine), kind: 'edit', template } :
         { kind: 'create', template }, overlay.routine ? 'Routine updated.' : 'Routine created.'); }} />}
     {overlay?.kind === 'switch' && <HabitDialog title="Switch routines" submitLabel="End and switch" onClose={close} onSubmit={async () => {

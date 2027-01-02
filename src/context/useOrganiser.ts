@@ -70,7 +70,7 @@ interface OrganiserContextType {
   addSubtask: (taskId: string, title: string) => Promise<void>;
   toggleSubtask: (taskId: string, subtaskId: string) => Promise<void>;
   deleteSubtask: (taskId: string, subtaskId: string) => Promise<void>;
-  applyTemplate: (templateId: string, targetDate?: string) => Promise<void>;
+  applyTemplate: (template: TaskTemplate, dueDate: string) => Promise<void>;
   archiveTask: (id: string) => Promise<void>;
   unarchiveTask: (id: string) => Promise<void>;
 
@@ -111,7 +111,7 @@ interface OrganiserContextType {
   addNote: (note: Partial<Note>) => Promise<Note>;
   updateNote: (id: string, patch: Partial<Pick<Note, 'title' | 'content'>>) => Promise<void>;
   deleteNote: (id: string) => Promise<void>;
-  addTemplate: (template: TaskTemplate) => Promise<void>;
+  saveTemplate: (change: import('../services/taskTemplates').TemplateChange) => Promise<void>;
   updateSettings: (newSettings: Partial<UserSettings>) => Promise<void>;
   changeOverviewLayout: (change: OverviewLayoutChange) => void;
 

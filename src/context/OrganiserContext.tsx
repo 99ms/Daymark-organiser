@@ -631,18 +631,11 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     await patchTask(id, (task) => ({ subtasks: (task.subtasks || []).filter((item) => item.id !== subtaskId) }));
   };
 
-  const applyTemplate = async (templateId: string, targetDate?: string) => {
-    const tpl = templates.find((t) => t.id === templateId);
-    if (!tpl) return;
-
-    const dateToUse = targetDate || selectedDate;
-    for (const item of tpl.tasks) {
-      await addTask({
-        ...item,
-        dueDate: dateToUse,
-      });
-    }
-    addToast(`Applied template "${tpl.name}"`, 'success');
+  const applyTemplate = async (template: TaskTemplate, dueDate: string) => {
+    const { applyTaskTemplate } = await import('../services/taskTemplates');
+    const created = await applyTaskTemplate(workspaceGeneration, template, dueDate);
+    await refreshTimerSnapshot();
+    addToast(created.length === 1 ? 'Task created from template' : `${created.length} tasks created from template`, 'success');
   };
 
   const setTaskArchived = async (id: string, archived: boolean) => {
@@ -898,10 +891,11 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
     setNotes((prev) => prev.filter((n) => n.id !== id));
   };
 
-  const addTemplate = async (template: TaskTemplate) => {
-    await writeWorkspaceRecord('templates', workspaceGeneration, { put: template });
-    setTemplates((prev) => [...prev, template]);
-    addToast('Template saved', 'success');
+  const saveTemplate = async (change: import('../services/taskTemplates').TemplateChange) => {
+    const { writeTaskTemplate } = await import('../services/taskTemplates');
+    await writeTaskTemplate(workspaceGeneration, change);
+    await refreshTimerSnapshot();
+    addToast(change.kind === 'delete' ? 'Template deleted' : 'Template saved', 'success');
   };
 
   const updateSettings = async (newSettings: Partial<UserSettings>, layout?: OverviewLayoutChange) => {
@@ -1104,7 +1098,7 @@ export const OrganiserProvider: React.FC<{ children: ReactNode }> = ({ children 
         addNote,
         updateNote,
         deleteNote,
-        addTemplate,
+        saveTemplate,
         updateSettings,
         changeOverviewLayout,
         addToast,

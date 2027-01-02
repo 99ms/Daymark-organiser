@@ -12,6 +12,7 @@ export type ViewMode =
   | 'notes'
   | 'stats'
   | 'reviews'
+  | 'templates'
   | 'focus'
   | 'archive'
   | 'settings';

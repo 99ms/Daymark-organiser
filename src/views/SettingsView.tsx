@@ -63,6 +63,8 @@ export const SettingsView: React.FC = () => {
   } = useOrganiser();
 
   const [newPriorityName, setNewPriorityName] = useState('');
+  const [reminderError, setReminderError] = useState('');
+  const [savingReminders, setSavingReminders] = useState(false);
   const [newPriorityColor, setNewPriorityColor] = useState('#6366f1');
 
   const [newCatName, setNewCatName] = useState('');
@@ -597,6 +599,23 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <section className="management-card" aria-labelledby="reminder-settings-title">
+        <h3 id="reminder-settings-title">In-app reminders</h3>
+        <label className="management-actions">
+          <input type="checkbox" checked={settings.notificationsEnabled} disabled={savingReminders || replacingWorkspace}
+            onChange={async (event) => {
+              setSavingReminders(true);
+              setReminderError('');
+              try { await updateSettings({ notificationsEnabled: event.target.checked }); }
+              catch (failure) { setReminderError(failure instanceof Error ? failure.message : 'Could not save reminder preferences.'); }
+              finally { setSavingReminders(false); }
+            }} />
+          Show reminders while Daymark is open
+        </label>
+        <p>Set a due time and reminder on a task, or a reminder time on a habit. Return to Daymark within 15 minutes to see a reminder missed in a background tab.</p>
+        {reminderError && <p role="alert">{reminderError}</p>}
+      </section>
 
       <div style={{ backgroundColor: 'var(--bg-card)', padding: '1.5rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)' }}>
         <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem' }}>

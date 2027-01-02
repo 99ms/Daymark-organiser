@@ -64,6 +64,7 @@ type SettingRecord = (UserSettings & { id: 'user_settings' })
   | { id: 'workspace_generation'; generation: string }
   | { id: 'habit_delete_undo'; token: string; habitId: string; expiresAt: number }
   | { id: 'routine_delete_undo'; token: string; routineId: string; expiresAt: number }
+  | { id: 'reminder_receipts'; generation: string; entries: { key: string; at: number }[] }
   | { id: 'project_delete_undo'; token: string }
   | { id: 'review_delete_undo'; token: string; expiresAt: number; key: ReviewKey };
 
@@ -684,6 +685,7 @@ export async function replaceWorkspace(request: Replacement, expectedGeneration:
     await settings.delete('habit_delete_undo');
     await settings.delete('routine_delete_undo');
     await settings.delete('review_delete_undo');
+    await settings.delete('reminder_receipts');
     await settings.put({ id: 'workspace_generation', generation: crypto.randomUUID() });
   });
   notifyWorkspaceChange('habits');

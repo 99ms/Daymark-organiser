@@ -1,6 +1,6 @@
 # Daymark Organiser
 
-The prepared build version is `0.5.0-beta.2`. Package metadata supplies the version in the sidebar BETA tooltip.
+The prepared build version is `0.6.0-beta.1`. Package metadata supplies the version in the sidebar BETA tooltip.
 
 ## Architecture
 
@@ -577,3 +577,14 @@ git --no-pager diff --cached
 3. Confirm the Node 24 CI and GitHub Pages deployment succeeded for the tagged SHA. In a disposable profile at /Daymark-organiser/, check that the compact BETA badge exposes v0.5.0-beta.2 and that Reviews, the optional widget and Statistics load on demand with no browser errors.
 4. Verify a v8 workspace opens in v9 with its data intact. Create and finalize a closed review of each cadence, find it in History, and open its Markdown export. Create a task from a selected priority, enable and resize the Reviews widget, and reimport the exact JSON backup in the disposable workspace.
 5. Publish the GitHub prerelease from the verified tag with the dated changelog notes. Keep the prerelease flag enabled and leave the latest release pointer unchanged.
+
+## Phase 12.3 workflow customization
+
+- The lazy Templates view manages the existing task-template store. An application creates a batch of fresh open tasks and unchecked subtasks in one generation-checked transaction. Confirmed edits, applications and deletions compare the captured template with the current stored record. The scheduled path applies a shared floating date while preserving eligible saved due times and reminders. The unscheduled path sends tasks to Quick Tasks. Planning metadata carries forward and task history, recurrence identities and timer state stay on the original records.
+- Four built-in routine presets open editable drafts with fresh step identities and manual activation. Saving uses the existing routine operation and creates a definition through the normal validation path. Routine execution remains an explicit action. Existing custom routines remain reusable through Duplicate.
+- In-app reminders use the existing task offset and habit reminder time fields. The opt-in monitor wakes for deadlines and foreground return, with a 15-minute catch-up window. Task reminders use the local due time and elapsed offsets. Habits use their pinned timezone and current date eligibility, recent progress and weekly quota. In a clock gap missing minutes are skipped. Repeated minutes use the earlier occurrence.
+- The authoritative reminder claim checks the workspace generation, preference and live record inside IndexedDB. Runtime receipts prevent duplicate delivery across open tabs, are scoped to the generation and are cleared on replacement. Backups carry user preferences, template and routine definitions, and reminder settings on tasks and habits. IndexedDB remains v9.
+- The Node 24 suite preserves all 213 baseline tests and adds seven regressions for atomic template application, stale edits, legacy templates, clean preset copies, concurrent reminder claims, workspace replacement, habit eligibility and clock changes.
+- Disposable Edge QA used the production preview under /Daymark-organiser/. Coverage included authoring from a copied task, applying both date options, stale edits across tabs, deletion without removing tasks, a preset draft and save, task and habit delivery, dismissal, and native exact-file JSON reimport. The template editor passed 320, 360, 390, 768, 1024 and 1440 px checks and keyboard dismissal with restored focus. Light, Dark and AMOLED passed smoke checks.
+- Initial minified JavaScript with preloads is 464.92 kB, compared with 461.67 kB in v0.5.0-beta.2. The Templates view and reminder monitor remain lazy. Reminder planning reuses the loaded task snapshot and reads live task records only when claiming due alerts. Closed-app delivery, broader browser and assistive-technology testing, and real device sleep remain outside the verified coverage.
+- Phase 13 is next on the roadmap. Phase 12.3 is the v0.6.0-beta.1 prerelease, based on v0.5.0-beta.2. Its dated changelog entry supplies the GitHub prerelease notes.

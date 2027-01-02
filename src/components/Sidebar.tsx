@@ -13,6 +13,7 @@ import {
   FileText,
   BarChart3,
   BookOpen,
+  LayoutTemplate,
   Archive,
   Settings,
   Plus,
@@ -53,6 +54,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal }) => {
     { view: 'notes', label: 'Notes', icon: <FileText size={18} /> },
     { view: 'stats', label: 'Statistics', icon: <BarChart3 size={18} /> },
     { view: 'reviews', label: 'Reviews', icon: <BookOpen size={18} /> },
+    { view: 'templates', label: 'Templates', icon: <LayoutTemplate size={18} /> },
     { view: 'archive', label: 'Archive', icon: <Archive size={18} /> },
   ];
 

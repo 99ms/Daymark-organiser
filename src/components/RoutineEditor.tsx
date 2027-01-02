@@ -8,14 +8,15 @@ const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 
 const newStep = (): RoutineStep => ({ id: crypto.randomUUID(), name: '', required: true });
 const symbols = ['✓', '☀', '☾', '★', '✎', '♫', '⚑', '◆'];
 
-export function RoutineEditor({ routine, habits, onClose, save }: {
-  routine?: RoutineDefinition; habits: HabitDefinition[];
+export function RoutineEditor({ routine, preset, habits, onClose, save }: {
+  routine?: RoutineDefinition; preset?: RoutineTemplate; habits: HabitDefinition[];
   onClose: () => void; save: (template: RoutineTemplate) => Promise<void>;
 }) {
-  const [steps, setSteps] = useState(() => routine?.steps ?? [newStep()]);
-  const [activation, setActivation] = useState<RoutineActivation['kind']>(routine?.activation.kind ?? 'manual');
-  const [selectedDays, setDays] = useState(() => routine?.activation.kind === 'weekdays' ? routine.activation.days : []);
-  const [icon, setIcon] = useState(routine?.icon ?? symbols[0]);
+  const initial = routine ?? preset;
+  const [steps, setSteps] = useState(() => initial?.steps ?? [newStep()]);
+  const [activation, setActivation] = useState<RoutineActivation['kind']>(initial?.activation.kind ?? 'manual');
+  const [selectedDays, setDays] = useState(() => initial?.activation.kind === 'weekdays' ? initial.activation.days : []);
+  const [icon, setIcon] = useState(initial?.icon ?? symbols[0]);
   const stepList = useRef<HTMLOListElement>(null);
   const moved = useRef<{ id: string; direction: number } | null>(null);
   const custom = !symbols.includes(icon) && icon !== '';
@@ -49,15 +50,15 @@ export function RoutineEditor({ routine, habits, onClose, save }: {
       await save({
         name: value('routine-name'), description: value('routine-description') || undefined,
         color: value('routine-color'), icon: custom ? value('routine-symbol') : icon,
-        timezone: routine?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+        timezone: initial?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
         activation: activation === 'weekdays' ? { kind: 'weekdays', days: [...selectedDays].sort() } : { kind: activation },
         steps: ordered,
       });
     }}>
-    <label>Name<input name="routine-name" required maxLength={200} defaultValue={routine?.name} /></label>
-    <label>Description<textarea name="routine-description" rows={2} defaultValue={routine?.description} /></label>
+    <label>Name<input name="routine-name" required maxLength={200} defaultValue={initial?.name} /></label>
+    <label>Description<textarea name="routine-description" rows={2} defaultValue={initial?.description} /></label>
     <div className="management-fields">
-      <label>Color<input name="routine-color" type="color" defaultValue={/^#[0-9a-f]{6}$/i.test(routine?.color ?? '') ? routine!.color : '#6366f1'} /></label>
+      <label>Color<input name="routine-color" type="color" defaultValue={/^#[0-9a-f]{6}$/i.test(initial?.color ?? '') ? initial!.color : '#6366f1'} /></label>
       <label>Icon<select value={custom ? 'custom' : icon} onChange={(e) => setIcon(e.target.value)}>
         {symbols.map((symbol, index) => <option key={symbol} value={symbol}>{['Check', 'Sun', 'Moon', 'Star', 'Pen', 'Music', 'Flag', 'Diamond'][index]} {symbol}</option>)}
         <option value="custom">Custom symbol</option>

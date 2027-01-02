@@ -1,6 +1,6 @@
 # Daymark Organiser
 
-[![Version v0.5.0-beta.2](https://img.shields.io/badge/version-v0.5.0--beta.2-blue)](CHANGELOG.md#050-beta2---2026-12-30)
+[![Version v0.6.0-beta.1](https://img.shields.io/badge/version-v0.6.0--beta.1-blue)](CHANGELOG.md#060-beta1---2027-01-02)
 
 Daymark is a local-first personal productivity manager. Plan your days, build habits, run routines, track time, and review progress across projects and goals. Daymark requires no account and keeps your workspace in your browser.
 
@@ -27,6 +27,14 @@ Save routines as ordered steps, with required and optional steps. Use a daily or
 One timer is shared across tasks, duration habits, and routine steps, including across tabs. Switch owners explicitly and use the global timer bar across views. Start from a linked Timeline block to compare planned and recorded time. A routine block can collect time from multiple steps, and measured routine time is shown separately from estimates.
 
 Focus Mode offers 25-minute work and five-minute break presets. Choose a task, duration habit, or eligible routine step to record work, or use a standalone countdown. Tracked work is capped at the saved Focus deadline, breaks add no tracked work, and the next phase starts manually.
+
+## Task templates, routine presets, and reminders
+
+Open **Templates** to save a task or checklist for reuse. Add tasks directly or copy details from existing tasks. Applying a template creates fresh, open tasks with unchecked subtasks. Send them to Quick Tasks or choose a shared due date to use any saved due times and reminders.
+
+In **Habits & Routines**, open **Routines** and expand **Routine presets** to start with a morning plan, focus preparation, end-of-day shutdown, or weekly planning routine. Review the draft and adjust its steps or activation before saving. Saved routines can also be duplicated.
+
+Turn on **In-app reminders** in Settings. Tasks need a due date, due time, and reminder offset. Habits use their saved reminder time in their pinned timezone. Alerts appear while Daymark is in the foreground. Returning within 15 minutes can recover a recent reminder missed in the background.
 
 ## Projects, goals, and milestones
 
@@ -155,7 +163,7 @@ Daymark stores your workspace locally in your browser using IndexedDB v8. Tasks,
 
 ## 🏷️ Beta Status
 
-This build is **v0.5.0-beta.2**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The changelog covers Reviews, validation, and known limitations. [Changelog](CHANGELOG.md#050-beta2---2026-12-30)
+This build is **v0.6.0-beta.1**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The changelog covers task templates, routine presets, in-app reminders, and validation. [Changelog](CHANGELOG.md#060-beta1---2027-01-02)
 
 Cross-midnight plans require separate daily blocks. Habit timezone migration, standalone activity timers, background notifications, and PWA installation remain deferred. Comprehensive screen-reader and custom-theme contrast testing, broader browser and operating-system coverage, physical sleep, and long-session profiling remain open. Some daylight-saving-time boundaries and transaction failures were tested under simulated conditions. Completion timestamps synthesized by older versions have limited provenance.
 

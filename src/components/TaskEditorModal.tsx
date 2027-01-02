@@ -4,6 +4,7 @@ import type { Task, RecurrenceFrequency, ReminderType, MissedOccurrencePolicy } 
 import { X, Calendar, Clock, Tag, Bell, Flag, Folder, Trash2, Plus } from 'lucide-react';
 import { format } from 'date-fns';
 import { isCalendarDate, taskScheduleFields } from '../utils/taskUtils';
+import { REMINDER_OPTIONS } from '../utils/reminderSchedule';
 import { useModalFocus } from '../utils/useModalFocus';
 
 interface TaskEditorModalProps {
@@ -426,17 +427,17 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
               <select
                 id="task-edit-reminder"
                 value={reminder}
+                aria-describedby="task-edit-reminder-help"
                 onChange={(e) => setReminder(e.target.value as ReminderType)}
                 style={{ width: '100%', marginTop: '0.25rem' }}
               >
-                <option value="none">No reminder</option>
-                <option value="at_due">At due time</option>
-                <option value="5m">5 minutes before</option>
-                <option value="15m">15 minutes before</option>
-                <option value="30m">30 minutes before</option>
-                <option value="1h">1 hour before</option>
-                <option value="1d">1 day before</option>
+                {REMINDER_OPTIONS.map(([value, label]) => <option key={value} value={value}
+                  disabled={value !== 'none' && (schedule === 'none' || !dueTime)}>{label}</option>)}
               </select>
+              <small id="task-edit-reminder-help" style={{ color: 'var(--text-secondary)' }}>
+                {schedule === 'none' || !dueTime ? 'Choose a date and a due time to use a reminder.' :
+                  settings.notificationsEnabled ? 'Shown in Daymark while the app is open.' : 'Turn on in-app reminders in Settings to receive alerts.'}
+              </small>
             </div>
           </div>
 

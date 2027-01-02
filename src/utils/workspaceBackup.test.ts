@@ -1,6 +1,6 @@
 import { projectProgress } from './projectProgress.ts';
 import { advanceGoal, goalMidnight, goalProgress, goalZone, makeGoalPeriod } from './goalTracking.ts';
-import type { Goal } from '../types/index.ts';
+import type { Goal, Task } from '../types/index.ts';
 import { createSeries, planSeries } from './recurringSeries.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +10,9 @@ import {
   initializeDatabaseWithSeedData, readWorkspaceSnapshot, replaceWorkspace, writeWorkspaceRecord, writeCategory, patchWorkspaceSettings, writeTimeBlock, writeProject, writeGoal, writeMilestones, rolloverManualGoals, reconcileGoals, patchNoteText,
 } from '../services/db.ts';
 import { captureReview, listReviews, readReview, undoReviewDelete, writeReview } from '../services/reviews.ts';
+import { applyTaskTemplate, writeTaskTemplate } from '../services/taskTemplates.ts';
+import { claimReminders, readReminderSchedule } from '../services/reminders.ts';
+import { ROUTINE_PRESETS, routineFromPreset } from './routinePresets.ts';
 import { EMPTY_REFLECTIONS, resolveReviewPeriod, reviewKey, validateReviews } from './reviewRecords.ts';
 import type { Review } from '../types/reviews.ts';
 import { reviewMarkdown } from './reviewExport.ts';
@@ -62,7 +65,7 @@ function database() {
   }
   const storageKey = (key: string | string[]) => typeof key === 'string' ? key : JSON.stringify(key);
   let queue = Promise.resolve();
-  let failedStore: string | undefined;
+  let failedWrite: { store: string; skip: number } | undefined;
   const db = {
     transaction(names: string[]) {
       const ready = queue;
@@ -115,8 +118,8 @@ function database() {
             return row.habitId === key;
           });
           const write = (entry: Row, add: boolean) => access((data) => {
-            if (failedStore === name) {
-              failedStore = undefined;
+            if (failedWrite?.store === name && failedWrite.skip-- === 0) {
+              failedWrite = undefined;
               throw new Error('Injected write failure');
             }
             const key = storageKey(entryKey(name, entry));
@@ -159,8 +162,146 @@ function database() {
       return structuredClone([...(stores.get(name)?.values() ?? [])]);
     },
   };
-  return { db: db as unknown as Database, failNextWrite: (name: string) => { failedStore = name; } };
+  return { db: db as unknown as Database, failNextWrite: (store: string, skip = 0) => { failedWrite = { store, skip }; } };
 }
+
+test('applying a task template is atomic and creates fresh tasks without copying history', async () => {
+  const { db, failNextWrite } = database();
+  const template = (await writeTaskTemplate(INITIAL_GENERATION, { kind: 'create', fields: {
+    name: 'Launch checklist', tasks: [
+      { id: 'old', title: ' Prepare launch ', dueDate: '2026-01-01', dueTime: '09:30', reminder: '15m', completed: true,
+        actualTime: 20, timerSessions: [{ id: 'old-session', startTime: '2026-01-01T10:00:00Z', durationSeconds: 60 }],
+        recurrence: { frequency: 'daily', missed: 'keep' }, isOnboarding: true, projectId: 'missing', categoryId: 'missing',
+        subtasks: [{ id: 'old-subtask', title: 'Review checklist', completed: true }] },
+      { title: 'Send announcement', duration: 5 },
+    ],
+  } }, db))!;
+  failNextWrite('tasks', 1);
+  await assert.rejects(applyTaskTemplate(INITIAL_GENERATION, template, '2026-08-09', db), /Injected write failure/);
+  assert.equal((await readWorkspaceSnapshot(db)).data.tasks.length, 0);
+  const scheduled = await applyTaskTemplate(INITIAL_GENERATION, template, '2026-08-09', db);
+  const unscheduled = await applyTaskTemplate(INITIAL_GENERATION, template, '', db);
+  assert.equal(new Set([...scheduled, ...unscheduled].map(({ id }) => id)).size, 4);
+  const [first] = scheduled;
+  assert.equal(first.title, 'Prepare launch');
+  assert.equal(first.dueDate, '2026-08-09');
+  assert.equal(first.dueTime, '09:30');
+  assert.equal(first.reminder, '15m');
+  assert.equal(first.categoryId, '');
+  assert.equal(first.projectId, undefined);
+  assert.equal(first.completed, false);
+  assert.equal(first.timerSessions, undefined);
+  assert.equal(first.actualTime, undefined);
+  assert.equal(first.recurrence, undefined);
+  assert.equal(first.isOnboarding, undefined);
+  assert.deepEqual(first.subtasks.map(({ title, completed }) => ({ title, completed })), [{ title: 'Review checklist', completed: false }]);
+  assert.notEqual(first.subtasks[0].id, unscheduled[0].subtasks[0].id);
+  assert.equal(unscheduled[0].dueTime, undefined);
+  assert.equal(unscheduled[0].reminder, 'none');
+  await writeTaskTemplate(INITIAL_GENERATION, { kind: 'delete', previous: template }, db);
+  assert.equal((await readWorkspaceSnapshot(db)).data.tasks.length, 4);
+});
+
+test('task templates reject stale application and editing and round-trip with legacy templates', async () => {
+  const { db } = database();
+  const legacy = { id: 'legacy', name: 'Legacy checklist', tasks: [{ duration: 6 }] };
+  await replaceWorkspace({ kind: 'import', json: JSON.stringify({ tasks: [], templates: [legacy] }) }, INITIAL_GENERATION, db);
+  const { generation, data } = await readWorkspaceSnapshot(db);
+  assert.deepEqual(data.templates, [legacy]);
+  const [task] = await applyTaskTemplate(generation, legacy, '', db);
+  assert.equal(task.title, 'Untitled Task');
+  const edited = (await writeTaskTemplate(generation, { kind: 'edit', previous: legacy,
+    fields: { name: 'Updated', tasks: [{ title: 'First' }] } }, db))!;
+  await assert.rejects(applyTaskTemplate(generation, legacy, '', db), /changed or was deleted/);
+  await assert.rejects(writeTaskTemplate(generation, { kind: 'delete', previous: legacy }, db), /changed or was deleted/);
+  const exact = await exportWorkspaceJSON(db);
+  await replaceWorkspace({ kind: 'import', json: exact }, generation, db);
+  await assert.rejects(applyTaskTemplate(generation, edited, '', db), /workspace changed/i);
+  assert.deepEqual((await readWorkspaceSnapshot(db)).data.templates, JSON.parse(exact).templates);
+});
+
+test('routine presets create independent editable routines with no execution history', async () => {
+  const { db } = database();
+  const preset = ROUTINE_PRESETS[0];
+  const first = routineFromPreset(preset, 'Europe/London');
+  const second = routineFromPreset(preset, 'Europe/London');
+  first.steps[0].name = 'My first step';
+  assert.notEqual(first.steps[0].id, second.steps[0].id);
+  assert.equal(second.steps[0].name, preset.steps[0][0]);
+  assert.equal(first.activation.kind, 'manual');
+  const saved = (await writeRoutine(INITIAL_GENERATION, { kind: 'create', template: first }, db)).routine!;
+  assert.equal(saved.steps[0].name, 'My first step');
+  const exact = JSON.parse(await exportWorkspaceJSON(db));
+  assert.equal(exact.routines[0].id, saved.id);
+  assert.deepEqual(exact.routineRuns, []);
+});
+
+test('task reminders are claimed once across tabs and rechecked against task edits and workspace replacement', async () => {
+  const { db } = database();
+  async function putTask(task: Task) {
+    const tx = db.transaction(['tasks'], 'readwrite');
+    await tx.objectStore('tasks').put(task);
+    await tx.done;
+  }
+  const now = Date.parse('2026-08-09T12:00:00');
+  const task = { ...SAMPLE_TASKS[0], id: 'due-reminder', dueDate: '2026-08-09', dueTime: '12:00', completed: false,
+    reminder: 'at_due' as const };
+  await putTask(task);
+  assert.deepEqual((await readReminderSchedule(INITIAL_GENERATION, [task], now, db)).due, []);
+  await patchWorkspaceSettings(INITIAL_GENERATION, { notificationsEnabled: true }, db);
+  assert.equal((await readReminderSchedule(INITIAL_GENERATION, [task], now - 1, db)).next, now);
+  const captured = (await readReminderSchedule(INITIAL_GENERATION, [task], now, db)).due;
+  const claims = await Promise.all([claimReminders(INITIAL_GENERATION, captured, db, () => now),
+    claimReminders(INITIAL_GENERATION, captured, db, () => now)]);
+  assert.deepEqual(claims.map((items) => items.length).sort(), [0, 1]);
+  assert.deepEqual((await readReminderSchedule(INITIAL_GENERATION, [task], now, db)).due, []);
+  const next = { ...task, dueTime: '12:10' };
+  await putTask(next);
+  const newTime = now + 600_000;
+  const rescheduled = (await readReminderSchedule(INITIAL_GENERATION, [next], newTime, db)).due;
+  assert.equal(rescheduled.length, 1);
+  await putTask({ ...next, completed: true });
+  assert.deepEqual(await claimReminders(INITIAL_GENERATION, rescheduled, db, () => newTime), []);
+  await putTask(task);
+  const exact = await exportWorkspaceJSON(db);
+  assert.ok(!exact.includes('reminder_receipts'));
+  await replaceWorkspace({ kind: 'import', json: exact }, INITIAL_GENERATION, db);
+  const { generation } = await readWorkspaceSnapshot(db);
+  await assert.rejects(claimReminders(INITIAL_GENERATION, captured, db, () => now), /workspace changed/i);
+  assert.equal((await readReminderSchedule(generation, [task], now, db)).due.length, 1);
+  // An older v9 tab replaces the workspace without knowing about the newer receipt key.
+  const settings = db.transaction(['settings'], 'readwrite');
+  await settings.objectStore('settings').put({ id: 'reminder_receipts', generation: INITIAL_GENERATION,
+    entries: [{ key: captured[0].key, at: now }] });
+  await settings.done;
+  assert.equal((await readReminderSchedule(generation, [task], now, db)).due.length, 1);
+  assert.deepEqual(await claimReminders(generation, captured, db, () => now + 900_001), []);
+});
+
+test('habit reminders use the pinned time and suppress paused, skipped and qualifying days', async () => {
+  const { db } = database();
+  const date = '2026-08-09';
+  const now = Date.parse(date + 'T16:00:00Z');
+  await patchWorkspaceSettings(INITIAL_GENERATION, { notificationsEnabled: true }, db);
+  for (const name of ['Open', 'Paused', 'Skipped', 'Complete', 'Quota met']) {
+    const { habit } = await writeHabit(INITIAL_GENERATION, { kind: 'create', timezone: 'America/New_York',
+      metadata: { name, reminderTime: '12:00' }, configuration: {
+        schedule: name === 'Quota met' ? { kind: 'weekly', quota: 1 } : { kind: 'daily' }, measurement: { kind: 'binary' },
+        startDate: '2026-08-01',
+      } }, db, () => Date.parse('2026-08-01T16:00:00Z'));
+    assert.ok(habit);
+    if (name === 'Paused') await writeHabit(INITIAL_GENERATION, { kind: 'pause', id: habit.id, revision: habit.revision,
+      from: date, until: date }, db, () => now);
+    if (name === 'Skipped') await writeHabit(INITIAL_GENERATION, { kind: 'skip', id: habit.id, date,
+      skipped: true, revision: null }, db, () => now);
+    if (name === 'Complete' || name === 'Quota met') await writeHabit(INITIAL_GENERATION, { kind: 'log', id: habit.id,
+      date: name === 'Quota met' ? '2026-08-08' : date, operationId: habit.id, value: 1 }, db,
+    () => name === 'Quota met' ? now - 86_400_000 : now);
+  }
+  const schedule = await readReminderSchedule(INITIAL_GENERATION, [], now, db);
+  assert.equal(schedule.due.length, 5);
+  assert.deepEqual((await claimReminders(INITIAL_GENERATION, schedule.due, db, () => now)).map(({ title }) => title), ['Open']);
+});
 
 const custom = { id: 'custom', title: 'My task', duration: 42 };
 const backup = (task = custom) => JSON.stringify({ tasks: [task] });

@@ -1,8 +1,8 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useState } from 'react';
 import type { Category } from '../types';
 import type { HabitConfiguration, HabitDefinition, HabitEntry, HabitMeasurement, HabitSchedule, HabitVersion } from '../types/habits';
 import type { HabitOperation } from '../services/habits';
-import { useModalFocus } from '../utils/useModalFocus';
+import { FormDialog, type FormDialogProps } from './FormDialog';
 import { formatHabitValue, parseHabitAmount, parseHabitDuration } from '../utils/habitConsistency';
 import { habitDate, nextHabitVersionDate } from '../utils/habitSchedule';
 
@@ -11,47 +11,8 @@ const text = (fields: FormData, name: string) => String(fields.get(name) ?? '').
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const habitIcons = ['✓', '★', '☀', '☾', '♥', '✎', '♫', '⚑', '◆'];
 
-export function HabitDialog({ title, submitLabel, onClose, onSubmit, children }: {
-  title: string; submitLabel: string; onClose: () => void;
-  onSubmit: (fields: FormData) => Promise<void>; children: ReactNode;
-}) {
-  const id = useId();
-  const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
-  const submitting = useRef(false);
-  const modal = useModalFocus({ isOpen: true, onClose: () => { if (!submitting.current) onClose(); } });
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (submitting.current) return;
-    submitting.current = true;
-    setPending(true);
-    setError('');
-    try {
-      await onSubmit(new FormData(event.currentTarget));
-      onClose();
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not save. Try again.');
-    } finally {
-      submitting.current = false;
-      setPending(false);
-    }
-  }
-
-  return <div className="modal-overlay">
-    <div className="modal-card management-modal habit-modal" ref={modal} tabIndex={-1}
-      role="dialog" aria-modal="true" aria-labelledby={id}>
-      <h2 id={id}>{title}</h2>
-      <form className="management-form" onSubmit={submit} aria-busy={pending}>
-        <fieldset disabled={pending} className="habit-form-content">{children}</fieldset>
-        {error && <p role="alert">{error}</p>}
-        <div className="management-actions">
-          <button type="button" className="btn btn-secondary" disabled={pending} onClick={onClose}>Cancel</button>
-          <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? 'Saving…' : submitLabel}</button>
-        </div>
-      </form>
-    </div>
-  </div>;
+export function HabitDialog(props: FormDialogProps) {
+  return <FormDialog {...props} className="habit-modal" fieldsClassName="habit-form-content" />;
 }
 
 function DurationFields({ value = 0, allowSeconds = false }: { value?: number; allowSeconds?: boolean }) {
