@@ -220,6 +220,22 @@ test('task templates reject stale application and editing and round-trip with le
   assert.deepEqual((await readWorkspaceSnapshot(db)).data.templates, JSON.parse(exact).templates);
 });
 
+test('the single-key shortcut preference survives backup and defaults on for legacy imports', async () => {
+  const { db } = database();
+  await replaceWorkspace({ kind: 'import', json: JSON.stringify({ tasks: [] }) }, INITIAL_GENERATION, db);
+  const legacy = await readWorkspaceSnapshot(db);
+  assert.equal(legacy.data.settings.singleKeyShortcuts, true);
+  await patchWorkspaceSettings(legacy.generation, { singleKeyShortcuts: false }, db);
+  const backup = await exportWorkspaceJSON(db);
+  await replaceWorkspace({ kind: 'import', json: backup }, legacy.generation, db);
+  const restored = await readWorkspaceSnapshot(db);
+  assert.equal(restored.data.settings.singleKeyShortcuts, false);
+  await assert.rejects(replaceWorkspace({ kind: 'import',
+    json: JSON.stringify({ tasks: [], settings: { singleKeyShortcuts: 'false' } }) }, restored.generation, db),
+  /Invalid settings value for singleKeyShortcuts/);
+  assert.equal((await readWorkspaceSnapshot(db)).data.settings.singleKeyShortcuts, false);
+});
+
 test('routine presets create independent editable routines with no execution history', async () => {
   const { db } = database();
   const preset = ROUTINE_PRESETS[0];

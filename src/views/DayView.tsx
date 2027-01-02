@@ -90,7 +90,7 @@ export const DayView: React.FC<DayViewProps> = ({ onEditTask }) => {
       {/* Top Priorities Section */}
       {topPriorities.length > 0 && (
         <section>
-          <h2 style={{ fontSize: 'var(--font-xl)', fontWeight: 700, color: '#f59e0b', marginBottom: '1rem' }}>
+          <h2 style={{ fontSize: 'var(--font-xl)', fontWeight: 700, color: 'var(--warning-text)', marginBottom: '1rem' }}>
             Top Priorities
           </h2>
           <div>

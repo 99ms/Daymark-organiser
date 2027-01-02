@@ -84,9 +84,9 @@ export const TaskItem: React.FC<TaskItemProps> = ({ task, onEdit, showDate = fal
           </span>
 
           {/* Primary Details: Priority dot & date/time */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginLeft: 'auto', fontSize: 'var(--font-sm)', color: 'var(--text-muted)' }}>
+          <div className="task-item-details">
             {showDate && task.dueDate && (
-              <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', color: overdue ? '#ef4444' : 'inherit', fontWeight: overdue ? 700 : 500 }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', color: overdue ? 'var(--danger-text)' : 'inherit', fontWeight: overdue ? 700 : 500 }}>
                 <CalendarIcon size={14} />
                 {task.dueDate} {overdue && '(Overdue)'}
               </span>
@@ -106,7 +106,6 @@ export const TaskItem: React.FC<TaskItemProps> = ({ task, onEdit, showDate = fal
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.35rem',
-                  color: priority.color,
                   fontWeight: 600,
                   fontSize: 'var(--font-sm)',
                 }}
@@ -137,7 +136,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({ task, onEdit, showDate = fal
             <button
               onClick={() => rescheduleTask(task.id, format(new Date(), 'yyyy-MM-dd'))}
               className="btn btn-secondary"
-              style={{ padding: '0.35rem 0.75rem', fontSize: 'var(--font-sm)', color: '#ef4444', minHeight: '34px' }}
+              style={{ padding: '0.35rem 0.75rem', fontSize: 'var(--font-sm)', color: 'var(--danger-text)', minHeight: '34px' }}
               title="Move overdue task to today"
               aria-label={`Move overdue task "${task.title}" to today`}
             >

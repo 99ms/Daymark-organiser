@@ -8,11 +8,13 @@ import { goalDate } from './goalTracking.ts';
 export const trailingStatisticsRange = (today: string, days: 7 | 30 | 90) =>
   ({ kind: 'custom' as const, from: shiftHabitDate(today, 1 - days), through: today });
 
-export function bestRecordedTaskStreak(tasks: readonly Task[], zone: string) {
+export function recordedTaskStreaks(tasks: readonly Task[], zone: string, today: string) {
   const dates = new Set<string>();
   for (const task of tasks) {
     const time = analyticsInstant(task.completedAt);
-    if (task.completed && !task.recurrenceSkipped && Number.isFinite(time)) dates.add(goalDate(time, zone));
+    if (!task.completed || task.recurrenceSkipped || !Number.isFinite(time)) continue;
+    const date = goalDate(time, zone);
+    if (date <= today) dates.add(date);
   }
   let previous = '';
   let streak = 0;
@@ -22,7 +24,9 @@ export function bestRecordedTaskStreak(tasks: readonly Task[], zone: string) {
     best = Math.max(best, streak);
     previous = date;
   }
-  return best;
+  const activeToday = dates.has(today);
+  const current = activeToday || previous === shiftHabitDate(today, -1) ? streak : 0;
+  return { current, best, activeToday };
 }
 
 export function estimationRows(tasks: readonly Task[], period: AnalyticsPeriod, now: number) {

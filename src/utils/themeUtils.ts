@@ -16,7 +16,10 @@ export function applyThemeTokens(tokens: ThemeTokens) {
   root.style.setProperty('--border-focus', tokens.borderFocus);
   
   root.style.setProperty('--accent-primary', tokens.accentPrimary);
+  root.style.setProperty('--accent-fill', tokens.accentPrimary);
   root.style.setProperty('--accent-hover', tokens.accentHover);
+  root.style.setProperty('--on-accent', readableAccentText(tokens.accentPrimary));
+  root.style.setProperty('--on-accent-hover', readableAccentText(tokens.accentHover));
   root.style.setProperty('--accent-light', tokens.accentLight || `${tokens.accentPrimary}25`);
 }
 
@@ -34,12 +37,19 @@ export function clearCustomThemeTokens() {
     '--border-color',
     '--border-focus',
     '--accent-primary',
+    '--accent-fill',
     '--accent-hover',
+    '--on-accent',
+    '--on-accent-hover',
     '--accent-light',
   ];
   for (const prop of props) {
     root.style.removeProperty(prop);
   }
+}
+
+function readableAccentText(background: string) {
+  return calculateContrastRatio('#ffffff', background) >= 4.5 ? '#ffffff' : '#000000';
 }
 
 export function calculateContrastRatio(color1Hex: string, color2Hex: string): number {

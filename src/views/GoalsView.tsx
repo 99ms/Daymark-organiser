@@ -122,7 +122,7 @@ export function GoalsView() {
     <div className="management-stack">
       <section className="management-card">
         <div className="management-heading">
-          <h2>Personal Productivity Goals</h2>
+          <h1>Personal Productivity Goals</h1>
           <button className="btn btn-primary" onClick={() => setEditor({ generation: workspaceGeneration })}>
             <Plus size={16} /> Add goal
           </button>
@@ -147,7 +147,7 @@ export function GoalsView() {
             !!activeTimer.habitId && !!goal.associations?.habitIds?.includes(activeTimer.habitId));
           return (
             <article className="management-card" key={goal.id}>
-              <h3>{goal.title}</h3>
+              <h2>{goal.title}</h2>
               <p className="management-meta">{GOAL_PERIODS[goal.type]} · {status}{goal.archivedAt ? ' · Archived' : ''}</p>
               {goal.description && <p>{goal.description}</p>}
               {goal.startDate && <p>Starts <time dateTime={goal.startDate}>{goal.startDate}</time></p>}
@@ -186,8 +186,8 @@ export function GoalsView() {
               <GoalHistory history={goal.history} />
               <MilestonePanel key={workspaceGeneration + goal.id} kind="goal" owner={goal} />
               {!goal.archivedAt && !future && !ended && goal.status !== 'completed' && method === 'manual' && <div className="management-actions">
-                <button className="btn btn-primary" aria-label={`Increase progress for ${goal.title}`} onClick={() => void run(() => adjustGoal(goal, 1))}>+1</button>
-                <button className="btn btn-secondary" aria-label={`Decrease progress for ${goal.title}`} disabled={goal.currentCount === 0}
+                <button className="btn btn-primary" aria-label={`+1 progress for ${goal.title}`} onClick={() => void run(() => adjustGoal(goal, 1))}>+1</button>
+                <button className="btn btn-secondary" aria-label={`−1 progress for ${goal.title}`} disabled={goal.currentCount === 0}
                   onClick={() => void run(() => adjustGoal(goal, -1))}>−1</button>
               </div>}
               <div className="management-actions">

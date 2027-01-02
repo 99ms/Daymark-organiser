@@ -19,10 +19,11 @@ interface UseModalFocusOptions {
   onClose: () => void;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
+  inertBackground?: boolean;
 }
 
 export function useModalFocus<T extends HTMLElement = HTMLDivElement>({
-  isOpen, onClose, initialFocusRef, returnFocusRef,
+  isOpen, onClose, initialFocusRef, returnFocusRef, inertBackground,
 }: UseModalFocusOptions) {
   const modalRef = useRef<T>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -32,6 +33,13 @@ export function useModalFocus<T extends HTMLElement = HTMLDivElement>({
     if (isOpen) {
       // 1. Remember triggering element to restore focus when modal closes
       triggerRef.current = returnFocusRef?.current ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      const overlay = modalRef.current?.parentElement;
+      const background = inertBackground && overlay?.parentElement
+        ? Array.from(overlay.parentElement.children).filter(
+          (element): element is HTMLElement => element instanceof HTMLElement && element !== overlay && !element.inert,
+        )
+        : [];
+      background.forEach(element => { element.inert = true; });
 
       // 2. Set initial focus after DOM render
       const focusTimer = window.setTimeout(() => {
@@ -89,6 +97,7 @@ export function useModalFocus<T extends HTMLElement = HTMLDivElement>({
       return () => {
         clearTimeout(focusTimer);
         document.removeEventListener('keydown', handleKeyDown, true);
+        background.forEach(element => { element.inert = false; });
 
         // 4. Restore focus on close if trigger element is still connected
         if (triggerRef.current && document.body.contains(triggerRef.current)) {
@@ -96,7 +105,7 @@ export function useModalFocus<T extends HTMLElement = HTMLDivElement>({
         }
       };
     }
-  }, [isOpen, initialFocusRef, returnFocusRef]);
+  }, [isOpen, initialFocusRef, returnFocusRef, inertBackground]);
 
   return modalRef;
 }

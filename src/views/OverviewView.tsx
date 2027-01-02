@@ -1,6 +1,7 @@
 import { projectTaskCounts } from '../utils/projectProgress';
 import { milestoneProgress, upcomingMilestones } from '../utils/milestones';
-import { GOAL_METHODS } from '../utils/goalTracking';
+import { GOAL_METHODS, goalZone } from '../utils/goalTracking';
+import { recordedTaskStreaks } from '../utils/statisticsAnalytics';
 import { mergeOverviewLayout, WIDGET_TITLES } from '../utils/overviewWidgets';
 import type { ReviewKey } from '../types/reviews';
 import { filterOverviewPriorities, overviewPriorityLevels, priorityLevel } from '../utils/taskUtils';
@@ -95,6 +96,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask, onOpenRe
   const [miniCalCurrentMonth, setMiniCalCurrentMonth] = useState<Date>(new Date());
 
   const todayStr = format(new Date(), 'yyyy-MM-dd');
+  const zone = goalZone();
+  const streak = useMemo(() => recordedTaskStreaks(tasks, zone, todayStr), [tasks, zone, todayStr]);
   const projectCounts = useMemo(() => new Map(workspaceProjects.map(({ id }) => [id, projectTaskCounts(tasks, id)])),
     [tasks, workspaceProjects]);
 
@@ -180,16 +183,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask, onOpenRe
   ).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || byPriority(a, b)).slice(0, 5);
   const totalScheduledMinutes = todayTasks.reduce((acc, t) => acc + (t.duration ?? 0), 0);
   let workloadLabel = 'Light';
-  let workloadColor = '#10b981';
+  let workloadColor = 'var(--success-text)';
   if (totalScheduledMinutes > 360) {
     workloadLabel = 'Overloaded';
-    workloadColor = '#ef4444';
+    workloadColor = 'var(--danger-text)';
   } else if (totalScheduledMinutes > 240) {
     workloadLabel = 'Heavy';
-    workloadColor = '#f97316';
+    workloadColor = 'var(--warning-text)';
   } else if (totalScheduledMinutes > 120) {
     workloadLabel = 'Moderate';
-    workloadColor = '#f59e0b';
+    workloadColor = 'var(--warning-text)';
   }
 
   const recentActivity = tasks
@@ -302,22 +305,24 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask, onOpenRe
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: 'var(--font-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>Current Streak</span>
-              <Flame size={20} style={{ color: '#f97316' }} />
+              <Flame size={20} style={{ color: 'var(--warning-text)' }} />
             </div>
 
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', margin: '0.85rem 0' }}>
-              <span style={{ fontSize: 'var(--font-3xl)', fontWeight: 800, color: '#f97316' }}>
-                {completedToday > 0 ? 3 : 2}
+              <span style={{ fontSize: 'var(--font-3xl)', fontWeight: 800, color: 'var(--warning-text)' }}>
+                {streak.current}
               </span>
-              <span style={{ fontSize: 'var(--font-lg)', fontWeight: 600, color: 'var(--text-secondary)' }}>Days Active</span>
+              <span style={{ fontSize: 'var(--font-lg)', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                {streak.current === 1 ? 'Day active' : 'Days active'}
+              </span>
             </div>
 
             <div>
               <div style={{ fontSize: 'var(--font-sm)', color: 'var(--text-secondary)' }}>
-                {completedToday > 0 ? '🔥 Streak active today!' : 'Complete 1 task today to extend streak'}
+                {streak.activeToday ? 'Streak active today' : streak.current ? 'Complete a task today to extend the streak' : 'Complete a task to start a streak'}
               </div>
               <div style={{ fontSize: 'var(--font-xs)', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                Personal best: 7 days
+                Personal best: {streak.best} {streak.best === 1 ? 'day' : 'days'}
               </div>
             </div>
           </div>
@@ -383,7 +388,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({ onEditTask, onOpenRe
             </div>
 
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', margin: '0.85rem 0' }}>
-              <span style={{ fontSize: 'var(--font-3xl)', fontWeight: 800, color: '#10b981' }}>
+              <span style={{ fontSize: 'var(--font-3xl)', fontWeight: 800, color: 'var(--success-text)' }}>
                 {tasks.filter((t) => t.completed).length}
               </span>
               <span style={{ fontSize: 'var(--font-lg)', fontWeight: 600, color: 'var(--text-secondary)' }}>Completed</span>

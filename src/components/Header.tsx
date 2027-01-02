@@ -34,7 +34,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenShortcutsModal, onOpenNavi
     if (settings.theme === 'dark') nextTheme = 'amoled';
     else if (settings.theme === 'amoled') nextTheme = 'light';
     else nextTheme = 'dark';
-    updateSettings({ theme: nextTheme });
+    updateSettings({ theme: nextTheme, activeCustomThemeId: null });
   };
 
   return (
@@ -52,7 +52,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenShortcutsModal, onOpenNavi
           <Menu size={20} />
         </button>
 
-        <button onClick={handleTodayClick} className="btn btn-secondary" title="Jump to Today (T)">
+        <button onClick={handleTodayClick} className="btn btn-secondary" title={settings.singleKeyShortcuts === false ? 'Jump to Today' : 'Jump to Today (T)'}>
           Today
         </button>
 
@@ -95,7 +95,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenShortcutsModal, onOpenNavi
           {settings.theme === 'light' ? <Sun size={20} /> : settings.theme === 'amoled' ? <Zap size={20} style={{ color: '#818cf8' }} /> : <Moon size={20} />}
         </button>
 
-        <button onClick={onOpenShortcutsModal} className="btn-icon" title="Keyboard Shortcuts (?)" aria-label="Keyboard Shortcuts">
+        <button onClick={onOpenShortcutsModal} className="btn-icon" title={settings.singleKeyShortcuts === false ? 'Keyboard Shortcuts' : 'Keyboard Shortcuts (?)'} aria-label="Keyboard Shortcuts">
           <HelpCircle size={20} />
         </button>
       </div>

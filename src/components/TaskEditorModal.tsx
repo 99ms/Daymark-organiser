@@ -13,6 +13,7 @@ interface TaskEditorModalProps {
   onClose: () => void;
   defaultDate?: string;
   defaultTitle?: string;
+  returnFocusRef?: React.RefObject<HTMLElement | null>;
 }
 
 export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
@@ -21,9 +22,10 @@ export const TaskEditorModal: React.FC<TaskEditorModalProps> = ({
   onClose,
   defaultDate,
   defaultTitle,
+  returnFocusRef,
 }) => {
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const modalRef = useModalFocus({ isOpen, onClose, initialFocusRef: titleInputRef });
+  const modalRef = useModalFocus({ isOpen, onClose, initialFocusRef: titleInputRef, returnFocusRef, inertBackground: true });
   const {
     tasks,
     addTask,

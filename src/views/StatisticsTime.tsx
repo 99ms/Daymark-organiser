@@ -105,7 +105,7 @@ function SummaryReport({ result, activity, showPrevious }: { result: ReturnType<
   const comparison = result.comparison;
   const routineRate = activity.currentRoutineRate;
   return <section className="statistics-summary" aria-labelledby="statistics-summary-title">
-    <h4 id="statistics-summary-title">Summary</h4>
+    <h3 id="statistics-summary-title">Summary</h3>
     <div className="statistics-summary-grid">
       <div><span>Recorded time</span><strong>{duration(result.current.time.finalizedSeconds)}</strong>{showPrevious && <small>{signed(comparison.finalizedSeconds)} vs previous</small>}</div>
       <div><span>Completed tasks</span><strong>{activity.current.completed}</strong>{showPrevious && <small>{comparison.completedTasks >= 0 ? '+' : ''}{comparison.completedTasks} vs previous</small>}</div>
@@ -373,7 +373,7 @@ export function StatisticsTime() {
   const resetFilters = () => setFilters(defaultFilters);
 
   return <section className="statistics-time" aria-labelledby="statistics-time-title">
-    <div className="statistics-heading"><div><h3 id="statistics-time-title">Productivity analytics</h3><p className="statistics-muted">Reports use retained workspace history and current classifications.</p></div>
+    <div className="statistics-heading"><div><h2 id="statistics-time-title">Reports</h2><p className="statistics-muted">Reports use retained workspace history and current classifications.</p></div>
       {filterActive && <span className="statistics-filter-indicator" role="status">Filters active</span>}</div>
     <nav className="statistics-tabs" aria-label="Statistics sections">
       {([['summary', 'Summary'], ['time', 'Time'], ['planning', 'Planning'], ['tasks', 'Tasks'], ['habits', 'Habits & Routines'], ['projects', 'Projects & Goals']] as const).map(([id, label]) =>

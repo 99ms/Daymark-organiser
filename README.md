@@ -1,6 +1,6 @@
 # Daymark Organiser
 
-[![Version v0.6.0-beta.2](https://img.shields.io/badge/version-v0.6.0--beta.2-blue)](CHANGELOG.md#060-beta2---2027-01-02)
+[![Version v1.0.0](https://img.shields.io/badge/version-v1.0.0-blue)](CHANGELOG.md#100---2026-12-19)
 
 Daymark is a local-first personal productivity manager. Plan your days, build habits, run routines, track time, and review progress across projects and goals. Daymark requires no account and keeps your workspace in your browser.
 
@@ -68,6 +68,8 @@ Write one priority per line. **Create task** and **Schedule task** open the task
 
 ## ⌨️ Keyboard Shortcuts
 
+Turn off single-key shortcuts in Settings. Search and Escape remain available.
+
 - `N`: Open the new task editor
 - `T`: Jump to Today
 - `D`: Day view
@@ -75,6 +77,7 @@ Write one priority per line. **Create task** and **Schedule task** open the task
 - `M`: Month view
 - `P`: Projects view
 - `F`: Focus mode
+- `?`: Show keyboard shortcuts
 - `Ctrl / Cmd + K`: Open search
 - `Esc`: Close open modal
 
@@ -169,7 +172,7 @@ Choose **Install Daymark** when available, or use **Install** or **Add to Home S
 
 ## 🏷️ Beta Status
 
-This build is **v0.6.0-beta.2**, a beta prerelease. Hover over or keyboard-focus the sidebar **BETA** badge to see the full version. The changelog covers installation, offline use, mobile navigation, and validation. [Changelog](CHANGELOG.md#060-beta2---2027-01-02)
+This build is **v1.0.0**, the stable release. Hover over or keyboard-focus the sidebar **STABLE** badge to see the full version. [Changelog](CHANGELOG.md#100---2026-12-19)
 
 Cross-midnight plans require separate daily blocks. Habit timezone migration, standalone activity timers, and closed-app notifications remain deferred. Comprehensive screen-reader and custom-theme contrast testing, broader browser and operating-system coverage, physical sleep, and long-session profiling remain open. Some daylight-saving-time boundaries and transaction failures were tested under simulated conditions. Completion timestamps synthesized by older versions have limited provenance.
 

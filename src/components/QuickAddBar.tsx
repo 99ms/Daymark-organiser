@@ -40,11 +40,13 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
       <Zap size={20} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
       <input
         type="text"
+        aria-label="Quick add a task"
         placeholder={placeholder}
         value={input}
         onChange={(e) => setInput(e.target.value)}
         style={{
           flex: 1,
+          minWidth: 0,
           border: 'none',
           backgroundColor: 'transparent',
           padding: '0.4rem 0',

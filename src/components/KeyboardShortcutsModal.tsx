@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Command } from 'lucide-react';
 import { useModalFocus } from '../utils/useModalFocus';
+import { useOrganiser } from '../context/useOrganiser';
 
 interface KeyboardShortcutsModalProps {
   isOpen: boolean;
@@ -8,21 +9,25 @@ interface KeyboardShortcutsModalProps {
 }
 
 export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ isOpen, onClose }) => {
-  const modalRef = useModalFocus({ isOpen, onClose });
+  const modalRef = useModalFocus({ isOpen, onClose, inertBackground: true });
+  const { settings } = useOrganiser();
 
   if (!isOpen) return null;
 
   const shortcuts = [
-    { key: 'N', desc: 'Create new task' },
     { key: 'Ctrl / Cmd + K', desc: 'Focus global search bar' },
+    { key: 'Esc', desc: 'Close open modal' },
+  ];
+  if (settings.singleKeyShortcuts !== false) shortcuts.unshift(
+    { key: 'N', desc: 'Create new task' },
     { key: 'T', desc: 'Jump to Today' },
     { key: 'D', desc: 'Switch to Day view' },
     { key: 'W', desc: 'Switch to Week view' },
     { key: 'M', desc: 'Switch to Month view' },
     { key: 'P', desc: 'Switch to Projects view' },
     { key: 'F', desc: 'Launch Focus mode / Pomodoro timer' },
-    { key: 'Esc', desc: 'Close open modal' },
-  ];
+    { key: '?', desc: 'Show keyboard shortcuts' },
+  );
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -47,6 +52,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({ 
           </button>
         </div>
 
+        {settings.singleKeyShortcuts === false && <p>Single-key shortcuts are off. You can enable them in Settings.</p>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginTop: '0.5rem' }}>
           {shortcuts.map((sc) => (
             <div

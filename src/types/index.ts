@@ -288,6 +288,7 @@ export interface UserSettings {
   defaultDuration: number;
   defaultPriorityId: string;
   notificationsEnabled: boolean;
+  singleKeyShortcuts?: boolean;
   overviewLayout?: OverviewWidgetConfig[];
   overviewHabitWidgets?: Partial<Record<HabitWidgetKind, Partial<HabitWidgetOptions>>>;
   customThemes?: CustomTheme[];

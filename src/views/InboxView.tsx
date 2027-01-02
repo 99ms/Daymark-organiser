@@ -29,7 +29,7 @@ export const InboxView: React.FC<InboxViewProps> = ({ onEditTask }) => {
       >
         <InboxIcon size={24} style={{ color: 'var(--accent-primary)' }} />
         <div>
-          <h2 style={{ fontSize: '1.3rem', fontWeight: 700 }}>Quick Tasks</h2>
+          <h1 style={{ fontSize: '1.3rem', fontWeight: 700 }}>Quick Tasks</h1>
           <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
             Dump thoughts & tasks quickly without worrying about dates. Organize them later.
           </p>
@@ -42,9 +42,9 @@ export const InboxView: React.FC<InboxViewProps> = ({ onEditTask }) => {
       />
 
       <div>
-        <h3 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
+        <h2 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '0.75rem' }}>
           Unscheduled Tasks ({inboxTasks.length})
-        </h3>
+        </h2>
 
         {inboxTasks.length === 0 ? (
           <div

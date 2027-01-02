@@ -5,6 +5,23 @@ All notable changes to the Daymark Organiser project will be documented in this 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-19
+
+### Added
+
+- Stable Daymark release with offline installation, mobile navigation, task planning, Focus, habits, routines, reviews, and reusable templates.
+- Settings can disable single-key shortcuts. Calendar dates support keyboard navigation and the Statistics heatmap offers a text readout.
+
+### Fixed
+
+- Improved built-in theme contrast, form labels, dialog focus and narrow layouts.
+- Overview streaks now use recorded task completions. Pages deployment can retry independently of the build.
+
+### Verification
+
+- Node 24 tests, lint and production build passed. Chrome, Edge and Firefox production previews covered accessibility, offline recovery, backups and major workflows. IndexedDB remains v9.
+- Full screen-reader, Safari, physical-device and long-session coverage remain open.
+
 ## [0.6.0-beta.2] - 2027-01-02
 
 ### Added

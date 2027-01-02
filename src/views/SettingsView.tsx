@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useEffectEvent, useRef } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
 import type { SafetySnapshot } from '../services/db';
 import type { CustomTheme, ThemeTokens } from '../types';
@@ -32,12 +32,12 @@ const DEFAULT_TOKENS: ThemeTokens = {
   bgCard: '#1e293b',
   bgHover: '#334155',
   textPrimary: '#f8fafc',
-  textSecondary: '#94a3b8',
-  textMuted: '#64748b',
+  textSecondary: '#b7c3d5',
+  textMuted: '#a5b3c7',
   borderColor: '#334155',
-  borderFocus: '#6366f1',
-  accentPrimary: '#6366f1',
-  accentHover: '#4f46e5',
+  borderFocus: '#a5b4fc',
+  accentPrimary: '#b6bbff',
+  accentHover: '#a5b4fc',
   accentLight: 'rgba(99, 102, 241, 0.15)',
 };
 
@@ -66,6 +66,8 @@ export const SettingsView: React.FC = () => {
   const [newPriorityName, setNewPriorityName] = useState('');
   const [reminderError, setReminderError] = useState('');
   const [savingReminders, setSavingReminders] = useState(false);
+  const [shortcutError, setShortcutError] = useState('');
+  const [savingShortcuts, setSavingShortcuts] = useState(false);
   const [newPriorityColor, setNewPriorityColor] = useState('#6366f1');
 
   const [newCatName, setNewCatName] = useState('');
@@ -93,6 +95,18 @@ export const SettingsView: React.FC = () => {
   }, [loadSnapshots]);
 
   const customThemes: CustomTheme[] = settings.customThemes || [];
+  const restoreTheme = useEffectEvent(() => {
+    const activeCustom = customThemes.find((theme) => theme.id === settings.theme || theme.id === settings.activeCustomThemeId);
+    if (activeCustom) applyThemeTokens(activeCustom.tokens);
+    else clearCustomThemeTokens();
+  });
+  const previewing = editingTheme !== null;
+  useEffect(() => {
+    if (previewing) {
+      applyThemeTokens(themeTokens);
+      return restoreTheme;
+    }
+  }, [previewing, themeTokens]);
 
   const handleOpenNewTheme = () => {
     const newTheme: CustomTheme = {
@@ -103,14 +117,12 @@ export const SettingsView: React.FC = () => {
     setEditingTheme(newTheme);
     setThemeName(newTheme.name);
     setThemeTokens(newTheme.tokens);
-    applyThemeTokens(newTheme.tokens); // live preview
   };
 
   const handleEditCustomTheme = (theme: CustomTheme) => {
     setEditingTheme(theme);
     setThemeName(theme.name);
     setThemeTokens({ ...theme.tokens });
-    applyThemeTokens(theme.tokens); // live preview
   };
 
   const handleDuplicateCustomTheme = (theme: CustomTheme) => {
@@ -130,7 +142,6 @@ export const SettingsView: React.FC = () => {
       updated.accentLight = `${value}25`;
     }
     setThemeTokens(updated);
-    applyThemeTokens(updated); // live preview update
   };
 
   const handleSaveTheme = async () => {
@@ -159,16 +170,7 @@ export const SettingsView: React.FC = () => {
     setEditingTheme(null);
   };
 
-  const handleCancelThemeEdit = () => {
-    setEditingTheme(null);
-    // Restore saved active theme
-    const activeCustom = customThemes.find((ct) => ct.id === settings.theme || ct.id === settings.activeCustomThemeId);
-    if (activeCustom) {
-      applyThemeTokens(activeCustom.tokens);
-    } else {
-      clearCustomThemeTokens();
-    }
-  };
+  const handleCancelThemeEdit = () => setEditingTheme(null);
 
   const handleDeleteCustomTheme = async (id: string) => {
     const updatedList = customThemes.filter((t) => t.id !== id);
@@ -189,8 +191,11 @@ export const SettingsView: React.FC = () => {
     setDeleteThemeConfirmId(null);
   };
 
-  const textContrast = calculateContrastRatio(themeTokens.textPrimary, themeTokens.bgPrimary);
-  const lowContrastWarning = textContrast < 3.0;
+  const previewBackgrounds = [themeTokens.bgPrimary, themeTokens.bgSecondary, themeTokens.bgTertiary,
+    themeTokens.bgCard, themeTokens.bgHover];
+  const previewText = [themeTokens.textPrimary, themeTokens.textSecondary, themeTokens.textMuted, themeTokens.accentPrimary];
+  const lowContrastWarning = previewText.some(text => previewBackgrounds.some(background =>
+    calculateContrastRatio(text, background) < 4.5));
 
   const [backupError, setBackupError] = useState('');
 
@@ -277,7 +282,7 @@ export const SettingsView: React.FC = () => {
       >
         <Settings size={24} style={{ color: 'var(--accent-primary)' }} />
         <div>
-          <h2 style={{ fontSize: '1.3rem', fontWeight: 700 }}>Settings & Preferences</h2>
+          <h1 style={{ fontSize: '1.3rem', fontWeight: 700 }}>Settings & Preferences</h1>
           <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
             Customize themes, priority colors, categories, backup & restore data.
           </p>
@@ -287,9 +292,9 @@ export const SettingsView: React.FC = () => {
       {/* APPEARANCE & CUSTOM THEME MANAGEMENT */}
       <div style={{ backgroundColor: 'var(--bg-card)', padding: '1.5rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <h2 style={{ fontSize: '1.1rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <Palette size={18} /> Appearance & Custom Themes
-          </h3>
+          </h2>
           <button onClick={handleOpenNewTheme} className="btn btn-primary" style={{ padding: '0.4rem 0.85rem', fontSize: 'var(--font-sm)' }}>
             <Plus size={16} /> Create Custom Theme
           </button>
@@ -297,8 +302,9 @@ export const SettingsView: React.FC = () => {
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 13rem), 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
           <div>
-            <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>ACTIVE THEME</label>
+            <label htmlFor="settings-theme" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>ACTIVE THEME</label>
             <select
+              id="settings-theme"
               value={settings.theme}
               onChange={(e) => {
                 const val = e.target.value;
@@ -329,8 +335,9 @@ export const SettingsView: React.FC = () => {
           </div>
 
           <div>
-            <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>DEFAULT TASK DURATION</label>
+            <label htmlFor="settings-duration" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>DEFAULT TASK DURATION</label>
             <select
+              id="settings-duration"
               value={settings.defaultDuration}
               onChange={(e) => updateSettings({ defaultDuration: Number(e.target.value) })}
               style={{ width: '100%', marginTop: '0.25rem' }}
@@ -478,9 +485,10 @@ export const SettingsView: React.FC = () => {
             </div>
 
             <div style={{ marginBottom: '1rem' }}>
-              <label style={{ fontSize: 'var(--font-xs)', fontWeight: 700, color: 'var(--text-secondary)' }}>THEME NAME</label>
+              <label htmlFor="settings-theme-name" style={{ fontSize: 'var(--font-xs)', fontWeight: 700, color: 'var(--text-secondary)' }}>THEME NAME</label>
               <input
                 type="text"
+                id="settings-theme-name"
                 value={themeName}
                 onChange={(e) => setThemeName(e.target.value)}
                 className="input"
@@ -492,7 +500,7 @@ export const SettingsView: React.FC = () => {
             {lowContrastWarning && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', backgroundColor: '#f59e0b20', padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-sm)', border: '1px solid #f59e0b44', marginBottom: '1rem', fontSize: 'var(--font-xs)', color: '#f59e0b' }}>
                 <AlertTriangle size={16} />
-                <span>Notice: Low contrast detected between primary text and background. Readability may be reduced.</span>
+                <span>Some text and background colors have a contrast ratio below 4.5:1.</span>
               </div>
             )}
 
@@ -566,44 +574,26 @@ export const SettingsView: React.FC = () => {
         )}
       </div>
 
-      <div style={{ backgroundColor: 'var(--bg-card)', padding: '1.5rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)' }}>
-        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Palette size={18} /> Appearance & Defaults
-        </h3>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 13rem), 1fr))', gap: '1rem' }}>
-          <div>
-            <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>THEME MODE</label>
-            <select
-              value={settings.theme}
-              onChange={(e) => updateSettings({ theme: e.target.value as any })}
-              style={{ width: '100%', marginTop: '0.25rem' }}
-            >
-              <option value="dark">Dark Mode</option>
-              <option value="amoled">AMOLED (OLED Black)</option>
-              <option value="light">Light Mode</option>
-              <option value="system">System Preference</option>
-            </select>
-          </div>
-
-          <div>
-            <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', fontWeight: 600 }}>DEFAULT TASK DURATION</label>
-            <select
-              value={settings.defaultDuration}
-              onChange={(e) => updateSettings({ defaultDuration: Number(e.target.value) })}
-              style={{ width: '100%', marginTop: '0.25rem' }}
-            >
-              <option value={15}>15 minutes</option>
-              <option value={30}>30 minutes</option>
-              <option value={45}>45 minutes</option>
-              <option value={60}>60 minutes</option>
-            </select>
-          </div>
-        </div>
-      </div>
+      <section className="management-card" aria-labelledby="keyboard-settings-title">
+        <h2 id="keyboard-settings-title">Keyboard shortcuts</h2>
+        <label className="management-actions">
+          <input type="checkbox" checked={settings.singleKeyShortcuts !== false} disabled={savingShortcuts || replacingWorkspace}
+            onChange={async (event) => {
+              setSavingShortcuts(true);
+              setShortcutError('');
+              try { await updateSettings({ singleKeyShortcuts: event.target.checked }); }
+              catch { setShortcutError('Could not save keyboard shortcut preferences.'); }
+              finally { setSavingShortcuts(false); }
+            }} />
+          Enable single-key shortcuts
+        </label>
+        <p>Includes keys such as N for New Task and D for Day View. Search and Escape remain available.</p>
+        {shortcutError && <p role="alert">{shortcutError}</p>}
+      </section>
 
       <PlatformSettings />
       <section className="management-card" aria-labelledby="reminder-settings-title">
-        <h3 id="reminder-settings-title">In-app reminders</h3>
+        <h2 id="reminder-settings-title">In-app reminders</h2>
         <label className="management-actions">
           <input type="checkbox" checked={settings.notificationsEnabled} disabled={savingReminders || replacingWorkspace}
             onChange={async (event) => {
@@ -620,9 +610,9 @@ export const SettingsView: React.FC = () => {
       </section>
 
       <div style={{ backgroundColor: 'var(--bg-card)', padding: '1.5rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)' }}>
-        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem' }}>
+        <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem' }}>
           Custom Priority Levels & Colors
-        </h3>
+        </h2>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1rem' }}>
           {priorities.map((p) => (
             <div
@@ -638,12 +628,14 @@ export const SettingsView: React.FC = () => {
             >
               <input
                 type="color"
+                aria-label={`Priority colour: ${p.name}`}
                 value={p.color}
                 onChange={(e) => updatePriority({ ...p, color: e.target.value })}
                 style={{ width: 32, height: 32, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
               />
               <input
                 type="text"
+                aria-label={`Priority name: ${p.name}`}
                 value={p.name}
                 onChange={(e) => updatePriority({ ...p, name: e.target.value })}
                 style={{ flex: 1, minWidth: 0 }}
@@ -658,6 +650,7 @@ export const SettingsView: React.FC = () => {
         <form onSubmit={handleAddPriority} className="settings-option-form">
           <input
             type="color"
+            aria-label="New priority colour"
             value={newPriorityColor}
             onChange={(e) => setNewPriorityColor(e.target.value)}
             style={{ width: 40, height: 40, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
@@ -665,6 +658,7 @@ export const SettingsView: React.FC = () => {
           <input
             type="text"
             placeholder="New priority name..."
+            aria-label="New priority name"
             value={newPriorityName}
             onChange={(e) => setNewPriorityName(e.target.value)}
             style={{ flex: 1, minWidth: 0 }}
@@ -676,9 +670,9 @@ export const SettingsView: React.FC = () => {
       </div>
 
       <div style={{ backgroundColor: 'var(--bg-card)', padding: '1.5rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)' }}>
-        <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem' }}>
+        <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem' }}>
           Custom Categories & Colors
-        </h3>
+        </h2>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1rem' }}>
           {categories.map((c) => (
             <div
@@ -720,6 +714,7 @@ export const SettingsView: React.FC = () => {
         <form onSubmit={handleAddCategory} className="settings-option-form">
           <input
             type="color"
+            aria-label="New category colour"
             value={newCatColor}
             onChange={(e) => setNewCatColor(e.target.value)}
             style={{ width: 40, height: 40, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }}
@@ -727,6 +722,7 @@ export const SettingsView: React.FC = () => {
           <input
             type="text"
             placeholder="New category name..."
+            aria-label="New category name"
             value={newCatName}
             onChange={(e) => setNewCatName(e.target.value)}
             style={{ flex: 1, minWidth: 0 }}
@@ -740,7 +736,7 @@ export const SettingsView: React.FC = () => {
       <div style={{ backgroundColor: 'var(--bg-card)', padding: '1.5rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-color)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
           <Shield size={20} style={{ color: 'var(--accent-primary)' }} />
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Data Resilience & Local Safety</h3>
+          <h2 style={{ fontSize: '1.1rem', fontWeight: 700 }}>Data Resilience & Local Safety</h2>
         </div>
         <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginBottom: '1.25rem' }}>
           Your Daymark workspace data is stored locally on this device. Use exported JSON backups for long-term protection against browser/device data loss.

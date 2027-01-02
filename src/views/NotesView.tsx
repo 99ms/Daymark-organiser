@@ -17,7 +17,7 @@ export const NotesView: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: '1.5rem', height: 'calc(100vh - 120px)' }}>
+    <div className="notes-layout">
       <div
         style={{
           backgroundColor: 'var(--bg-card)',
@@ -30,7 +30,7 @@ export const NotesView: React.FC = () => {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <h3 style={{ fontSize: '1rem', fontWeight: 700 }}>Notes</h3>
+          <h1 style={{ fontSize: '1rem', fontWeight: 700 }}>Notes</h1>
           <button onClick={handleCreate} className="btn-icon" title="New Note">
             <Plus size={18} />
           </button>
@@ -43,6 +43,7 @@ export const NotesView: React.FC = () => {
               <button
                 key={n.id}
                 onClick={() => setSelectedNoteId(n.id)}
+                aria-pressed={isSelected}
                 style={{
                   padding: '0.75rem',
                   borderRadius: 'var(--radius-md)',
@@ -83,6 +84,7 @@ export const NotesView: React.FC = () => {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <input
                 type="text"
+                aria-label="Note title"
                 value={activeNote.title}
                 onChange={(e) => updateNote(activeNote.id, { title: e.target.value })}
                 placeholder="Note Title"
@@ -101,6 +103,7 @@ export const NotesView: React.FC = () => {
             </div>
 
             <textarea
+              aria-label="Note content"
               value={activeNote.content}
               onChange={(e) => updateNote(activeNote.id, { content: e.target.value })}
               placeholder="Write Markdown or clean notes here..."

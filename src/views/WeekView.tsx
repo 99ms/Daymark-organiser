@@ -51,9 +51,9 @@ export const WeekView: React.FC<WeekViewProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <Calendar size={22} style={{ color: 'var(--accent-primary)' }} />
           <div>
-            <h2 style={{ fontSize: '1.2rem', fontWeight: 700 }}>
+            <h1 style={{ fontSize: '1.2rem', fontWeight: 700 }}>
               Week of {format(weekStart, 'MMMM d')} – {format(addDays(weekStart, 6), 'MMMM d, yyyy')}
-            </h2>
+            </h1>
           </div>
         </div>
 

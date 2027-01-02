@@ -34,7 +34,7 @@ export function ProjectsView({ onEditTask }: { onEditTask: (task: Task) => void 
     <div className="management-grid">
       <section className="management-card">
         <div className="management-heading">
-          <h2>Projects</h2>
+          <h1>Projects</h1>
           <button className="btn btn-primary" onClick={() => setEditor({ generation: workspaceGeneration })}>
             <Plus size={16} /> New project
           </button>

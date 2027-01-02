@@ -38,7 +38,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ onEditTask }) => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <Archive size={24} style={{ color: 'var(--accent-primary)' }} />
           <div>
-            <h2 style={{ fontSize: '1.3rem', fontWeight: 700 }}>Completed Task History & Archive</h2>
+            <h1 style={{ fontSize: '1.3rem', fontWeight: 700 }}>Completed Task History & Archive</h1>
             <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
               Review past accomplishments and searchable archive records.
             </p>

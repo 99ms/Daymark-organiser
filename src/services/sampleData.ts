@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   defaultDuration: 30,
   defaultPriorityId: 'p-med',
   notificationsEnabled: false,
+  singleKeyShortcuts: true,
 };
 
 export const DEFAULT_PROJECTS: Project[] = [

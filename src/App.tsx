@@ -66,6 +66,7 @@ const AppContent: React.FC = () => {
   const [mobile, setMobile] = useState(() => window.matchMedia(mobileQuery).matches);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
+  const taskReturnFocus = useRef<HTMLElement | null>(null);
   const drawerOpen = mobile && menuOpen;
 
   useEffect(() => {
@@ -81,6 +82,8 @@ const AppContent: React.FC = () => {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.repeat) return;
+
       // If a modal is open, let the modal trap handle focus/escape and prevent background navigation shortcuts
       if (isTaskModalOpen || isShortcutsOpen || document.querySelector('[role="dialog"][aria-modal="true"]')) {
         if (e.key === 'Escape') {
@@ -90,21 +93,24 @@ const AppContent: React.FC = () => {
         return;
       }
 
-      const activeTag = document.activeElement?.tagName.toLowerCase();
-      if (activeTag === 'input' || activeTag === 'textarea' || activeTag === 'select') {
+      const target = e.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) {
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         const searchInput = document.querySelector('.header-search input') as HTMLInputElement;
         if (searchInput) searchInput.focus();
         return;
       }
 
+      if (e.ctrlKey || e.metaKey || e.altKey || settings.singleKeyShortcuts === false) return;
+
       switch (e.key.toLowerCase()) {
         case 'n':
           e.preventDefault();
+          taskReturnFocus.current = null;
           setEditingTask(null);
           setTaskModalDefaultDate(undefined);
           setTaskModalDefaultTitle(undefined);
@@ -147,9 +153,10 @@ const AppContent: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [setCurrentView, setSelectedDate, isTaskModalOpen, isShortcutsOpen]);
+  }, [setCurrentView, setSelectedDate, isTaskModalOpen, isShortcutsOpen, settings.singleKeyShortcuts]);
 
   const handleOpenNewTask = (dateStr?: string, title?: string) => {
+    taskReturnFocus.current = drawerOpen ? menuButton.current : null;
     setEditingTask(null);
     setTaskModalDefaultDate(dateStr);
     setTaskModalDefaultTitle(title);
@@ -157,6 +164,7 @@ const AppContent: React.FC = () => {
   };
 
   const handleEditTask = (task: Task) => {
+    taskReturnFocus.current = null;
     setEditingTask(task);
     setIsTaskModalOpen(true);
   };
@@ -186,54 +194,56 @@ const AppContent: React.FC = () => {
   }
 
   return (
-    <div className="app-container">
-      <Sidebar mobile={mobile} drawerOpen={drawerOpen} onCloseDrawer={() => setMenuOpen(false)} menuButton={menuButton}
-        onOpenNewTaskModal={() => handleOpenNewTask()} />
+    <>
+      <div className="app-container">
+        <Sidebar mobile={mobile} drawerOpen={drawerOpen} onCloseDrawer={() => setMenuOpen(false)} menuButton={menuButton}
+          onOpenNewTaskModal={() => handleOpenNewTask()} />
 
-      <div className="main-layout" inert={drawerOpen}>
-        <a className="skip-to-content" href="#daymark-main">Skip to content</a>
-        <Header onOpenShortcutsModal={() => setIsShortcutsOpen(true)}
-          onOpenNavigation={() => setMenuOpen(true)} navigationOpen={drawerOpen} menuButton={menuButton} />
-        <PlatformNotice />
-        <GlobalTimerIndicator />
-        {settings.notificationsEnabled && <ViewBoundary onLeave={() => setCurrentView('overview')}
-          fallback={<p className="view-feedback" role="alert">Reminders could not load. Reload Daymark to retry.</p>}>
-          <Suspense fallback={null}><ReminderMonitor openTask={handleEditTask} /></Suspense>
-        </ViewBoundary>}
+        <div className="main-layout" inert={drawerOpen}>
+          <a className="skip-to-content" href="#daymark-main">Skip to content</a>
+          <Header onOpenShortcutsModal={() => setIsShortcutsOpen(true)}
+            onOpenNavigation={() => setMenuOpen(true)} navigationOpen={drawerOpen} menuButton={menuButton} />
+          <PlatformNotice />
+          <GlobalTimerIndicator />
+          {settings.notificationsEnabled && <ViewBoundary onLeave={() => setCurrentView('overview')}
+            fallback={<p className="view-feedback" role="alert">Reminders could not load. Reload Daymark to retry.</p>}>
+            <Suspense fallback={null}><ReminderMonitor openTask={handleEditTask} /></Suspense>
+          </ViewBoundary>}
 
-        <main id="daymark-main" className="main-content" tabIndex={-1}>
-          <ViewBoundary key={currentView} onLeave={() => setCurrentView('overview')}>
-            <Suspense fallback={<p className="view-feedback" role="status">Loading view…</p>}>
-              {currentView === 'overview' && <OverviewView onEditTask={handleEditTask}
-                onOpenReview={(key) => { setReviewTarget(key); setCurrentView('reviews'); }} />}
-              {currentView === 'today' && <DayView onEditTask={handleEditTask} />}
-              {currentView === 'day' && <DayView onEditTask={handleEditTask} />}
-              {currentView === 'week' && (
-                <WeekView
-                  onEditTask={handleEditTask}
-                  onOpenNewTaskModalForDate={(d) => handleOpenNewTask(d)}
-                />
-              )}
-              {currentView === 'month' && <MonthView />}
-              {currentView === 'upcoming' && <UpcomingView onEditTask={handleEditTask} />}
-              {currentView === 'inbox' && <InboxView onEditTask={handleEditTask} />}
-              {currentView === 'projects' && <ProjectsView onEditTask={handleEditTask} />}
-              {currentView === 'goals' && <GoalsView />}
-              {currentView === 'habits' && <HabitsView />}
-              {currentView === 'notes' && <NotesView />}
-              {currentView === 'stats' && <StatsView />}
-              {currentView === 'reviews' && <ReviewsView initialKey={reviewTarget}
-                onOpenTask={(title, date) => handleOpenNewTask(date, title)} />}
-              {currentView === 'templates' && <TemplatesView />}
-              {currentView === 'focus' && <FocusView />}
-              {currentView === 'archive' && <ArchiveView onEditTask={handleEditTask} />}
-              {currentView === 'settings' && <SettingsView />}
-            </Suspense>
-          </ViewBoundary>
-        </main>
+          <main id="daymark-main" className="main-content" tabIndex={-1}>
+            <ViewBoundary key={currentView} onLeave={() => setCurrentView('overview')}>
+              <Suspense fallback={<p className="view-feedback" role="status">Loading view…</p>}>
+                {currentView === 'overview' && <OverviewView onEditTask={handleEditTask}
+                  onOpenReview={(key) => { setReviewTarget(key); setCurrentView('reviews'); }} />}
+                {currentView === 'today' && <DayView onEditTask={handleEditTask} />}
+                {currentView === 'day' && <DayView onEditTask={handleEditTask} />}
+                {currentView === 'week' && (
+                  <WeekView
+                    onEditTask={handleEditTask}
+                    onOpenNewTaskModalForDate={(d) => handleOpenNewTask(d)}
+                  />
+                )}
+                {currentView === 'month' && <MonthView />}
+                {currentView === 'upcoming' && <UpcomingView onEditTask={handleEditTask} />}
+                {currentView === 'inbox' && <InboxView onEditTask={handleEditTask} />}
+                {currentView === 'projects' && <ProjectsView onEditTask={handleEditTask} />}
+                {currentView === 'goals' && <GoalsView />}
+                {currentView === 'habits' && <HabitsView />}
+                {currentView === 'notes' && <NotesView />}
+                {currentView === 'stats' && <StatsView />}
+                {currentView === 'reviews' && <ReviewsView initialKey={reviewTarget}
+                  onOpenTask={(title, date) => handleOpenNewTask(date, title)} />}
+                {currentView === 'templates' && <TemplatesView />}
+                {currentView === 'focus' && <FocusView />}
+                {currentView === 'archive' && <ArchiveView onEditTask={handleEditTask} />}
+                {currentView === 'settings' && <SettingsView />}
+              </Suspense>
+            </ViewBoundary>
+          </main>
+        </div>
+
+        <ToastContainer inert={drawerOpen} />
       </div>
-
-      <ToastContainer inert={drawerOpen} />
 
       <TaskEditorModal
         task={editingTask}
@@ -241,10 +251,11 @@ const AppContent: React.FC = () => {
         onClose={() => setIsTaskModalOpen(false)}
         defaultDate={taskModalDefaultDate}
         defaultTitle={taskModalDefaultTitle}
+        returnFocusRef={taskReturnFocus}
       />
 
       <KeyboardShortcutsModal isOpen={isShortcutsOpen} onClose={() => setIsShortcutsOpen(false)} />
-    </div>
+    </>
   );
 };
 

@@ -57,7 +57,7 @@ export const MonthView: React.FC = () => {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <CalendarIcon size={22} style={{ color: 'var(--accent-primary)' }} />
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>{format(monthStart, 'MMMM yyyy')}</h2>
+          <h1 style={{ fontSize: '1.25rem', fontWeight: 700 }}>{format(monthStart, 'MMMM yyyy')}</h1>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -99,8 +99,10 @@ export const MonthView: React.FC = () => {
           const completedCount = dayTasks.filter((t) => t.completed).length;
 
           return (
-            <div
+            <button
+              type="button"
               key={dateStr}
+              aria-current={isToday ? 'date' : undefined}
               onClick={() => {
                 setSelectedDate(dateStr);
                 setCurrentView('day');
@@ -115,22 +117,22 @@ export const MonthView: React.FC = () => {
                 borderRadius: 'var(--radius-md)',
                 padding: '0.65rem',
                 minHeight: '105px',
-                opacity: isCurrentMonth ? 1 : 0.4,
                 cursor: 'pointer',
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
                 <span
                   style={{
                     fontWeight: 700,
                     fontSize: 'var(--font-base)',
-                    color: isToday ? 'var(--accent-primary)' : 'var(--text-primary)',
+                    color: isToday ? 'var(--accent-primary)' : isCurrentMonth ? 'var(--text-primary)' : 'var(--text-muted)',
                   }}
                 >
-                  {format(day, 'd')}
+                  <span aria-hidden="true">{format(day, 'd')}</span>
+                  <span className="visually-hidden">{format(day, 'EEEE, MMMM d, yyyy')}</span>
                 </span>
                 {dayTasks.length > 0 && (
                   <span
@@ -143,13 +145,14 @@ export const MonthView: React.FC = () => {
                       color: 'var(--text-secondary)',
                     }}
                   >
-                    {completedCount}/{dayTasks.length}
+                    <span aria-hidden="true">{completedCount}/{dayTasks.length}</span>
+                    <span className="visually-hidden">, {completedCount} of {dayTasks.length} tasks completed</span>
                   </span>
                 )}
-              </div>
+              </span>
 
               {/* Priority dots or compact indicators */}
-              <div style={{ display: 'flex', gap: '3px', flexWrap: 'wrap', marginTop: '0.3rem' }}>
+              <span aria-hidden="true" style={{ display: 'flex', gap: '3px', flexWrap: 'wrap', marginTop: '0.3rem' }}>
                 {dayTasks.slice(0, 5).map((t) => {
                   const p = priorities.find((pr) => pr.id === t.priorityId);
                   return (
@@ -170,8 +173,8 @@ export const MonthView: React.FC = () => {
                     +{dayTasks.length - 5}
                   </span>
                 )}
-              </div>
-            </div>
+              </span>
+            </button>
           );
         })}
       </div>

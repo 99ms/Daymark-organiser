@@ -38,11 +38,11 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal, mobile, drawerOpen, onCloseDrawer, menuButton }) => {
-  const { currentView, setCurrentView, tasks, setSelectedDate } = useOrganiser();
+  const { currentView, setCurrentView, tasks, setSelectedDate, settings } = useOrganiser();
   const [compact, setCompact] = useState(false);
   const collapsed = !mobile && compact;
   const closeButton = useRef<HTMLButtonElement>(null);
-  const drawer = useModalFocus<HTMLElement>({
+  const drawer = useModalFocus<HTMLDivElement>({
     isOpen: drawerOpen, onClose: onCloseDrawer, initialFocusRef: closeButton, returnFocusRef: menuButton,
   });
 
@@ -78,15 +78,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal, mobile, dr
   return (
     <>
       {mobile && <div className={`sidebar-backdrop ${drawerOpen ? 'show' : ''}`} aria-hidden="true" onClick={onCloseDrawer} />}
-      <aside id="app-navigation" ref={drawer} className={`sidebar ${collapsed ? 'collapsed' : ''} ${drawerOpen ? 'drawer-open' : ''}`}
-        inert={mobile && !drawerOpen} role={drawerOpen ? 'dialog' : undefined} aria-modal={drawerOpen || undefined}
+      <div id="app-navigation" ref={drawer} className={`sidebar ${collapsed ? 'collapsed' : ''} ${drawerOpen ? 'drawer-open' : ''}`}
+        inert={mobile && !drawerOpen} role={drawerOpen ? 'dialog' : 'complementary'} aria-modal={drawerOpen || undefined}
         aria-label={drawerOpen ? 'Daymark menu' : undefined}>
         <div className="sidebar-header">
           {!collapsed && (
             <div className="sidebar-logo">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                 <span>Daymark</span>
-                <span className="sidebar-beta" aria-label={`Beta, Daymark v${version}`} tabIndex={0}
+                <span className="sidebar-beta" role="img" aria-label={`Daymark v${version}`} tabIndex={0}
                   style={{
                     fontSize: '0.68rem',
                     whiteSpace: 'nowrap',
@@ -99,7 +99,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal, mobile, dr
                     border: '1px solid var(--accent-primary)',
                   }}
                 >
-                  BETA
+                  STABLE
                   <span className="sidebar-beta-version" aria-hidden="true">v{version}</span>
                 </span>
               </div>
@@ -124,7 +124,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal, mobile, dr
             }}
             className="btn btn-primary"
             style={{ width: '100%', padding: collapsed ? '0.55rem 0' : '0.55rem 1.1rem', justifyContent: 'center' }}
-            title="New Task (N)"
+            title={settings.singleKeyShortcuts === false ? 'New Task' : 'New Task (N)'}
             aria-label="New Task"
           >
             <Plus size={18} style={{ flexShrink: 0 }} />
@@ -141,7 +141,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal, mobile, dr
               style={{
                 width: '100%',
                 backgroundColor: 'rgba(239, 68, 68, 0.1)',
-                color: '#ef4444',
+                color: 'var(--danger-text)',
                 cursor: 'pointer',
                 fontWeight: 600,
                 textAlign: 'left',
@@ -185,7 +185,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewTaskModal, mobile, dr
             {!collapsed && <span>Settings</span>}
           </button>
         </nav>
-      </aside>
+      </div>
     </>
   );
 };

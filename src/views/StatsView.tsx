@@ -3,8 +3,8 @@ import { useOrganiser } from '../context/useOrganiser';
 import { ProductivityHeatmap } from '../components/ProductivityHeatmap';
 import { BarChart3, Eye } from 'lucide-react';
 import { StatisticsTime } from './StatisticsTime';
-import { bestRecordedTaskStreak } from '../utils/statisticsAnalytics';
-import { goalZone } from '../utils/goalTracking';
+import { recordedTaskStreaks } from '../utils/statisticsAnalytics';
+import { goalDate, goalZone } from '../utils/goalTracking';
 
 export const StatsView: React.FC = () => {
   const { tasks, priorities, categories, settings, updateSettings, workspaceGeneration } = useOrganiser();
@@ -19,7 +19,9 @@ export const StatsView: React.FC = () => {
   const totalTasks = tasks.length;
   const completedTasks = tasks.filter((t) => t.completed);
   const completionRate = totalTasks > 0 ? Math.round((completedTasks.length / totalTasks) * 100) : 0;
-  const bestStreak = useMemo(() => bestRecordedTaskStreak(tasks, goalZone()), [tasks]);
+  const zone = goalZone();
+  const today = goalDate(Date.now(), zone);
+  const { best: bestStreak } = useMemo(() => recordedTaskStreaks(tasks, zone, today), [tasks, zone, today]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
@@ -39,7 +41,7 @@ export const StatsView: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <BarChart3 size={24} style={{ color: 'var(--accent-primary)' }} />
           <div>
-            <h2 style={{ fontSize: '1.3rem', fontWeight: 700 }}>Productivity Analytics</h2>
+            <h1 style={{ fontSize: '1.3rem', fontWeight: 700 }}>Productivity Analytics</h1>
             <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)' }}>
               Insights into task velocity, priorities, and category distribution.
             </p>
@@ -59,7 +61,7 @@ export const StatsView: React.FC = () => {
 
       <StatisticsTime key={workspaceGeneration} />
 
-      <h3>All-time task activity</h3>
+      <h2>All-time task activity</h2>
       <ProductivityHeatmap
         visible={heatmapVisible}
         showToggle={true}
@@ -101,7 +103,7 @@ export const StatsView: React.FC = () => {
               return (
                 <div key={p.id}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '0.25rem' }}>
-                    <span style={{ color: p.color, fontWeight: 600 }}>{p.name} Priority</span>
+                    <span style={{ fontWeight: 600 }}>{p.name} Priority</span>
                     <span>{pDone}/{pTasks.length} ({pPct}%)</span>
                   </div>
                   <div style={{ height: 6, backgroundColor: 'var(--bg-tertiary)', borderRadius: 'var(--radius-full)', overflow: 'hidden' }}>
@@ -123,7 +125,7 @@ export const StatsView: React.FC = () => {
               return (
                 <div key={c.id}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', marginBottom: '0.25rem' }}>
-                    <span style={{ color: c.color, fontWeight: 600 }}>{c.name}</span>
+                    <span style={{ fontWeight: 600 }}>{c.name}</span>
                     <span>{cDone}/{cTasks.length} ({cPct}%)</span>
                   </div>
                   <div style={{ height: 6, backgroundColor: 'var(--bg-tertiary)', borderRadius: 'var(--radius-full)', overflow: 'hidden' }}>

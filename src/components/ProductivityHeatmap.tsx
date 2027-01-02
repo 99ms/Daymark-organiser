@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useOrganiser } from '../context/useOrganiser';
 import { format, subDays, startOfWeek, addDays, parseISO, isSameDay } from 'date-fns';
 import { Calendar, EyeOff } from 'lucide-react';
@@ -15,6 +15,7 @@ export const ProductivityHeatmap: React.FC<ProductivityHeatmapProps> = ({
   visible = true,
 }) => {
   const { tasks } = useOrganiser();
+  const [selectedDay, setSelectedDay] = useState(() => format(new Date(), 'yyyy-MM-dd'));
 
   // 1. Calculate date -> count map efficiently once per tasks change
   const { completionMap, totalCompletionsInYear, activeDaysCount } = useMemo(() => {
@@ -156,7 +157,7 @@ export const ProductivityHeatmap: React.FC<ProductivityHeatmapProps> = ({
       </div>
 
       {/* Centered Compact Heatmap Wrapper Container */}
-      <div style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
+      <div aria-hidden="true" style={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
         <div style={{ overflowX: 'auto', maxWidth: '100%', paddingBottom: '0.5rem' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', width: 'max-content', margin: '0 auto' }}>
             {/* Month Labels Row */}
@@ -202,18 +203,13 @@ export const ProductivityHeatmap: React.FC<ProductivityHeatmapProps> = ({
                       return (
                         <div
                           key={cell.dateStr}
-                          tabIndex={0}
                           title={tooltipText}
-                          aria-label={tooltipText}
                           style={{
                             width: '20px',
                             height: '20px',
                             borderRadius: '4px',
                             backgroundColor: getCellBg(level),
                             border: isToday ? '2px solid var(--text-primary)' : 'none',
-                            cursor: 'pointer',
-                            outline: 'none',
-                            transition: 'transform 0.1s ease',
                           }}
                         />
                       );
@@ -239,6 +235,14 @@ export const ProductivityHeatmap: React.FC<ProductivityHeatmapProps> = ({
             </div>
           </div>
         </div>
+      </div>
+      <div className="management-actions">
+        <label>
+          Activity date{' '}
+          <input type="date" value={selectedDay} onChange={event => setSelectedDay(event.target.value)}
+            min={weeksData[0][0].dateStr} max={weeksData[51][6].dateStr} />
+        </label>
+        <output>{selectedDay ? `Tasks completed: ${completionMap.get(selectedDay) ?? 0}` : 'Choose an activity date'}</output>
       </div>
     </div>
   );

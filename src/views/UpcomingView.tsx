@@ -55,7 +55,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({ onEditTask }) => {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <Clock size={20} style={{ color: 'var(--accent-primary)' }} />
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Upcoming Schedule</h2>
+          <h1 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Upcoming Schedule</h1>
         </div>
 
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -89,7 +89,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({ onEditTask }) => {
           }}
         >
           <Calendar size={40} style={{ color: 'var(--text-muted)', marginBottom: '0.75rem' }} />
-          <h3 style={{ fontSize: '1.1rem', fontWeight: 600 }}>No upcoming tasks for selected period</h3>
+          <h2 style={{ fontSize: '1.1rem', fontWeight: 600 }}>No upcoming tasks for selected period</h2>
           <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
             Enjoy the clear horizon!
           </p>
@@ -101,9 +101,9 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({ onEditTask }) => {
 
           return (
             <div key={dateStr}>
-              <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--accent-primary)', marginBottom: '0.6rem' }}>
+              <h2 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--accent-primary)', marginBottom: '0.6rem' }}>
                 {dateTitle}
-              </h3>
+              </h2>
               {groupedTasks[dateStr].map((task) => (
                 <TaskItem key={task.id} task={task} onEdit={onEditTask} />
               ))}

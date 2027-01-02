@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { GoalSummary, Task } from '../types/index.ts';
 import { analyticsCalendar } from './analyticsCalendar.ts';
-import { bestRecordedTaskStreak, estimationRows, estimationSummary, frozenGoalObservation, trailingStatisticsRange } from './statisticsAnalytics.ts';
+import { recordedTaskStreaks, estimationRows, estimationSummary, frozenGoalObservation, trailingStatisticsRange } from './statisticsAnalytics.ts';
 
 test('Statistics presets include today and compare an adjacent equal date span across DST', () => {
   for (const size of [7, 30, 90] as const) {
@@ -37,10 +37,30 @@ test('estimation separates completed and ongoing cohorts and excludes empty lega
   assert.equal(summary.meanError, 300);
   assert.equal(summary.weightedError, 50);
   assert.equal(estimationSummary([]).weightedError, null);
-  assert.equal(bestRecordedTaskStreak([
+  assert.equal(recordedTaskStreaks([
     task('day-1', {}), task('day-1-repeat', {}), task('day-2', { completedAt: '2026-03-09T00:00:00Z' }),
     task('undated', { completedAt: '2026-03-10' }),
-  ], 'UTC'), 2);
+  ], 'UTC', '2026-03-10').best, 2);
+});
+
+test('recorded task streaks use unique local completion days and expire after a missed day', () => {
+  const completion = (completedAt: string, fields: Partial<Task> = {}) => ({
+    completedAt, completed: true, ...fields,
+  } as Task);
+  const tasks = [
+    completion('2026-03-08T04:45:00Z', { archived: true }), // March 7 locally
+    completion('2026-03-09T03:30:00Z'),
+    completion('2026-03-09T03:45:00Z'),
+    completion('2026-03-09T23:00:00Z', { recurrenceSkipped: true }),
+    completion('2026-03-10T03:00:00Z', { completed: false }),
+    completion('2026-03-10'),
+    completion('2026-03-11T05:00:00Z'),
+  ];
+  const zone = 'America/New_York';
+  assert.deepEqual(recordedTaskStreaks(tasks, zone, '2026-03-08'), { current: 2, best: 2, activeToday: true });
+  assert.deepEqual(recordedTaskStreaks(tasks, zone, '2026-03-09'), { current: 2, best: 2, activeToday: false });
+  assert.deepEqual(recordedTaskStreaks(tasks, zone, '2026-03-10'), { current: 0, best: 2, activeToday: false });
+  assert.deepEqual(recordedTaskStreaks([], zone, '2026-03-10'), { current: 0, best: 0, activeToday: false });
 });
 
 test('unavailable frozen goal observations are distinct from observed zeroes', () => {
